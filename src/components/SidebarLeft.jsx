@@ -152,8 +152,8 @@ export default function SidebarLeft({
                                 >
                                     <span>{p.id}</span>
                                     {classification !== 'plot' ? (
-                                        <span className={`classification-badge badge-${classification}`}>
-                                            {classification === 'road' ? 'Road' : classification === 'park' ? 'Park' : 'Amenity'}
+                                        <span className={`classification-badge badge-${classification}`} style={{ textTransform: 'capitalize' }}>
+                                            {classification.replace('_', ' ')}
                                         </span>
                                     ) : (
                                         <span style={{ 

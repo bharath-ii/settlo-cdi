@@ -13,9 +13,9 @@ class MapRenderer {
         this.onZoomChange = onZoomChange;
 
         // Viewport transformations state (Persist across refreshes)
-        const savedZoom = localStorage.getItem("bcdi_viewport_zoom");
-        const savedPanX = localStorage.getItem("bcdi_viewport_panx");
-        const savedPanY = localStorage.getItem("bcdi_viewport_pany");
+        const savedZoom = localStorage.getItem("property_docs_viewport_zoom");
+        const savedPanX = localStorage.getItem("property_docs_viewport_panx");
+        const savedPanY = localStorage.getItem("property_docs_viewport_pany");
         
         this.zoom = savedZoom ? parseFloat(savedZoom) : 0.9;
         this.panX = savedPanX ? parseFloat(savedPanX) : 100;
@@ -262,6 +262,20 @@ class MapRenderer {
                             <div>Status: <span class="status-indicator status-${plot.status}">${plot.status}</span></div>
                             ${plot.owner ? `<div>Owner: <em>${plot.owner}</em></div>` : ''}
                         `;
+                    } else if (['rental_house', 'pg', 'room', 'bogithu'].includes(classification)) {
+                        const classLabel = classification.replace('_', ' ');
+                        const priceInfo = classification === 'bogithu' 
+                            ? `Bulk Amount: <strong>₹${Number(plot.bogithuAmount || 0).toLocaleString('en-IN')} for ${plot.bogithuYears || 0} Years</strong>`
+                            : `Rent: <strong>₹${Number(plot.rentAmount || 0).toLocaleString('en-IN')} / month</strong>`;
+                        
+                        this.tooltip.innerHTML = `
+                            <div class="tooltip-title">${plot.title || plot.id || 'Property'}</div>
+                            <div>Category: <strong style="text-transform: capitalize;">${classLabel}</strong></div>
+                            <div>Area: <strong>${areaText}</strong></div>
+                            <div>${priceInfo}</div>
+                            <div>Status: <span class="status-indicator status-${classification}">${(plot.status || 'available').replace('_', ' ')}</span></div>
+                            ${plot.contactName ? `<div>Owner: <em>${plot.contactName}</em></div>` : ''}
+                        `;
                     } else {
                         let classLabel = 'Roadway';
                         if (classification === 'park') classLabel = 'Park / Greenery';
@@ -287,9 +301,9 @@ class MapRenderer {
     updateTransform() {
         this.viewport.setAttribute("transform", `translate(${this.panX}, ${this.panY}) scale(${this.zoom})`);
         
-        localStorage.setItem("bcdi_viewport_zoom", this.zoom);
-        localStorage.setItem("bcdi_viewport_panx", this.panX);
-        localStorage.setItem("bcdi_viewport_pany", this.panY);
+        localStorage.setItem("property_docs_viewport_zoom", this.zoom);
+        localStorage.setItem("property_docs_viewport_panx", this.panX);
+        localStorage.setItem("property_docs_viewport_pany", this.panY);
         
         // Hide/Show details on zooming states using dynamic CSS helper classes
         if (this.zoom < 0.45) {

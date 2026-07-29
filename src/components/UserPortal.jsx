@@ -25,9 +25,21 @@ import {
     ShieldCheck, 
     Building2,
     LogOut,
-    Video
+    Video,
+    X,
+    Heart,
+    Users,
+    FileText
 } from 'lucide-react';
 import MapWorkspace from './MapWorkspace';
+import GlobalMap from './GlobalMap';
+import { useJsApiLoader, StandaloneSearchBox } from '@react-google-maps/api';
+import { saveFullDatabase } from '../utils/api';
+import { auth } from '../utils/firebase';
+import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/auth';
+
+const GOOGLE_MAPS_API_KEY = "AIzaSyDU7d-rl_p88O4tel70xd5UKPA3x8n5foU";
+const libraries = ['places', 'drawing', 'geometry'];
 
 export default function UserPortal({ 
     database, 
@@ -36,15 +48,208 @@ export default function UserPortal({
     theme,
     setRole
 }) {
+    const { isLoaded } = useJsApiLoader({
+        id: 'google-map-script',
+        googleMapsApiKey: GOOGLE_MAPS_API_KEY,
+        libraries: libraries
+    });
+
+    const [allLocations, setAllLocations] = useState([]);
+    const [userSearchCoords, setUserSearchCoords] = useState(null);
+    const [focusedLocation, setFocusedLocation] = useState(null);
+    const [userSearchText, setUserSearchText] = useState("");
+    const [searchBox, setSearchBox] = useState(null);
+    const [contactModalOpen, setContactModalOpen] = useState(false);
+    const [selectedContactListing, setSelectedContactListing] = useState(null);
+    const [contactForm, setContactForm] = useState({ name: '', phone: '', address: '' });
+    const [isSending, setIsSending] = useState(false);
+    const [isDirectoryOpen, setIsDirectoryOpen] = useState(true);
+    const [expandedDistricts, setExpandedDistricts] = useState({});
+
+    const toggleDistrict = (districtName) => {
+        setExpandedDistricts(prev => ({
+            ...prev,
+            [districtName]: !prev[districtName]
+        }));
+    };
+
+    const handleSendInquiry = async () => {
+        if (!contactForm.name || !contactForm.phone) {
+            showToast('Name and Phone are required', 'error');
+            return;
+        }
+        setIsSending(true);
+        
+        const newInquiry = {
+            id: 'inq_' + Date.now().toString(36),
+            listingId: selectedContactListing.id,
+            userName: contactForm.name,
+            userPhone: contactForm.phone,
+            userAddress: contactForm.address,
+            createdAt: new Date().toISOString()
+        };
+        
+        const updatedDatabase = {
+            ...database,
+            inquiries: [...(database.inquiries || []), newInquiry]
+        };
+        
+        setDatabase(updatedDatabase);
+        
+        try {
+            await saveFullDatabase(updatedDatabase);
+            showToast('Inquiry sent successfully to the owner!', 'success');
+            setContactModalOpen(false);
+            setContactForm({ name: '', phone: '', address: '' });
+        } catch (err) {
+            console.error(err);
+            showToast('Failed to send inquiry', 'error');
+            // Revert state on failure
+            setDatabase(database);
+        } finally {
+            setIsSending(false);
+        }
+    };
+
+    const calculateDistance = (lat1, lon1, lat2, lon2) => {
+        const R = 6371; // km
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                  Math.sin(dLon/2) * Math.sin(dLon/2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        return R * c;
+    };
+
+    const geocodeAddress = async (address, layout) => {
+        try {
+            const response = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(address)}&key=${GOOGLE_MAPS_API_KEY}`);
+            const data = await response.json();
+            if (data.results && data.results.length > 0) {
+                const { lat, lng } = data.results[0].geometry.location;
+                return { ...layout, lat, lng };
+            }
+            return null;
+        } catch (error) {
+            return null;
+        }
+    };
+
+    const loadAllLocations = useCallback(async () => {
+        if (!database) return;
+        let layoutResults = [];
+        if (database.layouts) {
+            const locPromises = database.layouts.map(async (layout) => {
+                if (layout.lat && layout.lng) return layout;
+                const parts = [layout.area, layout.district, layout.state].filter(Boolean);
+                const address = parts.join(", ");
+                if (!address) return null;
+                return await geocodeAddress(address, layout);
+            });
+            layoutResults = await Promise.all(locPromises);
+        }
+        const ownerResults = (database.ownerListings || []).map(listing => {
+            if (listing.lat && listing.lng) {
+                let lat = listing.lat;
+                let lng = listing.lng;
+                if (listing.locationPrivacy === 'approximate') {
+                    // deterministic jitter based on ID
+                    const jitter = 0.002;
+                    const seed = listing.id ? listing.id.charCodeAt(listing.id.length - 1) : 0;
+                    lat += (seed % 2 === 0 ? jitter : -jitter);
+                    lng += (seed % 3 === 0 ? jitter : -jitter);
+                }
+                
+                let displayAddress = listing.location || '';
+                if (listing.locationPrivacy === 'exact') {
+                    displayAddress = [listing.street, listing.landmark, listing.location, listing.pincode].filter(Boolean).join(", ");
+                } else {
+                    displayAddress = [listing.location, listing.pincode].filter(Boolean).join(", ");
+                }
+
+                return {
+                    ...listing,
+                    lat,
+                    lng,
+                    isOwnerListing: true,
+                    name: listing.title || 'Property',
+                    area: displayAddress,
+                    displayAddress,
+                    district: listing.location ? listing.location.trim() : 'Unknown',
+                    state: 'Tamil Nadu'
+                };
+            }
+            return null;
+        });
+        setAllLocations([...layoutResults, ...ownerResults].filter(loc => loc !== null));
+    }, [database]);
+
+    useEffect(() => {
+        loadAllLocations();
+    }, [loadAllLocations]);
+
+    const onSearchBoxLoad = ref => setSearchBox(ref);
+    const onPlacesChanged = () => {
+        if (searchBox) {
+            const places = searchBox.getPlaces();
+            if (places && places.length > 0) {
+                const place = places[0];
+                if (place.geometry && place.geometry.location) {
+                    setUserSearchCoords({
+                        lat: place.geometry.location.lat(),
+                        lng: place.geometry.location.lng()
+                    });
+                }
+            }
+        }
+    };
+
+    const handleCurrentLocation = () => {
+        if ("geolocation" in navigator) {
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    setUserSearchCoords({
+                        lat: position.coords.latitude,
+                        lng: position.coords.longitude
+                    });
+                    setUserSearchText("My Location");
+                },
+                (error) => {
+                    showToast("Could not get your location", "error");
+                }
+            );
+        } else {
+            showToast("Geolocation is not supported by your browser", "warning");
+        }
+    };
+
+    const clearSearch = () => {
+        setUserSearchCoords(null);
+        setUserSearchText("");
+    };
+
+    const filteredLocations = useMemo(() => {
+        if (!userSearchCoords) return allLocations;
+        return allLocations.map(loc => ({
+            ...loc,
+            distance: calculateDistance(userSearchCoords.lat, userSearchCoords.lng, loc.lat, loc.lng)
+        })).filter(loc => loc.distance <= 10).sort((a, b) => a.distance - b.distance);
+    }, [allLocations, userSearchCoords]);
+
+    const [drawnFilteredLocations, setDrawnFilteredLocations] = useState(null);
+    const [clearBoundaryTrigger, setClearBoundaryTrigger] = useState(0);
+    const displayLocations = drawnFilteredLocations || filteredLocations;
+
     const [activeTab, setActiveTab] = useState(() => {
-        return localStorage.getItem("bcdi_user_active_tab") || "home";
+        return localStorage.getItem("property_docs_user_active_tab") || "home";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_active_tab", activeTab);
+        localStorage.setItem("property_docs_user_active_tab", activeTab);
     }, [activeTab]);
 
     const [selectedLocation, setSelectedLocation] = useState(() => {
-        const saved = localStorage.getItem("bcdi_user_selected_location");
+        const saved = localStorage.getItem("property_docs_user_selected_location");
         if (saved) {
             try { return JSON.parse(saved); } catch(e) {}
         }
@@ -55,21 +260,50 @@ export default function UserPortal({
         };
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_selected_location", JSON.stringify(selectedLocation));
+        localStorage.setItem("property_docs_user_selected_location", JSON.stringify(selectedLocation));
     }, [selectedLocation]);
 
     const [isExploring, setIsExploring] = useState(() => {
-        return localStorage.getItem("bcdi_user_is_exploring") === "true";
+        return localStorage.getItem("property_docs_user_is_exploring") === "true";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_is_exploring", isExploring ? "true" : "false");
+        localStorage.setItem("property_docs_user_is_exploring", isExploring ? "true" : "false");
     }, [isExploring]);
 
     const [userSelectedPlotId, setUserSelectedPlotId] = useState(null);
     const [bookingSuccess, setBookingSuccess] = useState(null);
     const [activeVideo, setActiveVideo] = useState(0);
+    const [videoDistrictFilter, setVideoDistrictFilter] = useState('All');
 
-    const promoVideos = useMemo(() => database.videos || [], [database.videos]);
+    const ownerDistricts = useMemo(() => {
+        if (!database.ownerListings) return [];
+        const dists = database.ownerListings.map(l => l.location).filter(Boolean);
+        return [...new Set(dists)];
+    }, [database.ownerListings]);
+
+    const promoVideos = useMemo(() => {
+        let defaultVideos = database.videos || [];
+        if (videoDistrictFilter === 'All') return defaultVideos;
+
+        const listings = (database.ownerListings || []).filter(l => l.location === videoDistrictFilter);
+        const districtVideos = [];
+        
+        listings.forEach(l => {
+            const vids = (l.media || []).filter(m => m.type === 'video');
+            vids.forEach((v, idx) => {
+                districtVideos.push({
+                    id: `${l.id}_video_${idx}`,
+                    url: v.url,
+                    title: l.title,
+                    description: l.description,
+                    tag: l.category ? l.category.toUpperCase().replace('_', ' ') : 'PROPERTY',
+                    duration: '0:30'
+                });
+            });
+        });
+
+        return districtVideos.length > 0 ? districtVideos : defaultVideos;
+    }, [database.videos, database.ownerListings, videoDistrictFilter]);
 
     // Safely clamp active video index if playlist updates
     useEffect(() => {
@@ -88,36 +322,36 @@ export default function UserPortal({
         return database.settings || {
             bookingAdvance: 50000,
             supportPhone: "+91 98765 43210",
-            supportEmail: "support@bcdidevelopers.in",
-            officeAddress: "BCDI Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
+            supportEmail: "support@propertydocsdevelopers.in",
+            officeAddress: "Property Docs Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
         };
     }, [database.settings]);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterCategory, setFilterCategory] = useState('all'); // 'all', 'available', 'premium'
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-        return localStorage.getItem("bcdi_user_sidebar_collapsed") === "true";
+        return localStorage.getItem("property_docs_user_sidebar_collapsed") === "true";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_sidebar_collapsed", sidebarCollapsed ? "true" : "false");
+        localStorage.setItem("property_docs_user_sidebar_collapsed", sidebarCollapsed ? "true" : "false");
     }, [sidebarCollapsed]);
 
     const [layers, setLayers] = useState(() => {
-        const saved = localStorage.getItem("bcdi_user_layers");
+        const saved = localStorage.getItem("property_docs_user_layers");
         if (saved) {
             try { return JSON.parse(saved); } catch(e) {}
         }
         return { labels: true, roads: true, grids: false, statusColors: true };
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_layers", JSON.stringify(layers));
+        localStorage.setItem("property_docs_user_layers", JSON.stringify(layers));
     }, [layers]);
 
     const [currentTool, setCurrentTool] = useState(() => {
-        return localStorage.getItem("bcdi_user_current_tool") || "select";
+        return localStorage.getItem("property_docs_user_current_tool") || "select";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_user_current_tool", currentTool);
+        localStorage.setItem("property_docs_user_current_tool", currentTool);
     }, [currentTool]);
 
     const [isLocked, setIsLocked] = useState(true);
@@ -131,14 +365,86 @@ export default function UserPortal({
         paymentMethod: 'upi'
     });
 
+    // Firebase Auth State
+    const [authUser, setAuthUser] = useState(null);
+    const [authLoading, setAuthLoading] = useState(true);
+
     // Profile Lookup state
     const [searchPhone, setSearchPhone] = useState('');
-    const [activeUserPhone, setActiveUserPhone] = useState(() => {
-        return localStorage.getItem('bcdi_user_session_phone') || '';
-    });
-    const [activeUserNameState, setActiveUserNameState] = useState(() => {
-        return localStorage.getItem('bcdi_user_session_name') || '';
-    });
+    const [activeUserPhone, setActiveUserPhone] = useState('');
+    const [activeUserNameState, setActiveUserNameState] = useState('');
+
+    useEffect(() => {
+        const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+            setAuthUser(currentUser);
+            if (currentUser) {
+                setActiveUserPhone(currentUser.phoneNumber || '');
+                setActiveUserNameState(currentUser.displayName || currentUser.email || '');
+                
+                // Sync user to database
+                setDatabase(prev => {
+                    const existingUser = (prev.users || []).find(u => u.uid === currentUser.uid);
+                    if (!existingUser) {
+                        const newUser = {
+                            uid: currentUser.uid,
+                            email: currentUser.email,
+                            displayName: currentUser.displayName,
+                            photoURL: currentUser.photoURL,
+                            phone: currentUser.phoneNumber || '',
+                            createdAt: new Date().toISOString()
+                        };
+                        const updated = { ...prev, users: [...(prev.users || []), newUser] };
+                        saveFullDatabase(updated).catch(console.error);
+                        return updated;
+                    }
+                    return prev;
+                });
+            } else {
+                setActiveUserPhone('');
+                setActiveUserNameState('');
+            }
+            setAuthLoading(false);
+        });
+        return unsubscribe;
+    }, [setDatabase]);
+
+    const handleGoogleLogin = async () => {
+        try {
+            const provider = new GoogleAuthProvider();
+            await signInWithPopup(auth, provider);
+            showToast("Successfully logged in!", "success");
+        } catch (error) {
+            showToast("Login failed.", "error");
+        }
+    };
+
+    const isFavorite = (listingId) => {
+        if (!authUser || !database.userFavorites) return false;
+        return database.userFavorites.some(f => f.userUid === authUser.uid && f.listingId === listingId);
+    };
+
+    const toggleFavorite = async (listingId) => {
+        if (!authUser) return;
+        
+        let newFavorites = [...(database.userFavorites || [])];
+        const exists = newFavorites.some(f => f.userUid === authUser.uid && f.listingId === listingId);
+        
+        if (exists) {
+            newFavorites = newFavorites.filter(f => !(f.userUid === authUser.uid && f.listingId === listingId));
+        } else {
+            newFavorites.push({ userUid: authUser.uid, listingId, createdAt: new Date().toISOString() });
+        }
+        
+        const updatedDb = { ...database, userFavorites: newFavorites };
+        setDatabase(updatedDb);
+        try {
+            await saveFullDatabase(updatedDb);
+            showToast(exists ? "Removed from favorites" : "Added to favorites", "success");
+        } catch(e) {
+            showToast("Failed to update favorites", "error");
+            setDatabase(database);
+        }
+    };
 
     // Keep state / district dropdowns valid
     const uniqueStates = useMemo(() => {
@@ -204,16 +510,17 @@ export default function UserPortal({
         });
     }, [selectedLocation.layoutId, setDatabase]);
 
-    // Calculate details count for active layout
     const plotsCount = useMemo(() => {
-        if (!activeLayout) return { total: 0, available: 0, reserved: 0, sold: 0, premium: 0 };
+        if (!activeLayout) return { total: 0, available: 0, reserved: 0, sold: 0, premium: 0, rentals: 0 };
         const plots = activeLayout.plots.filter(p => !p.classification || p.classification === 'plot');
+        const rentals = activeLayout.plots.filter(p => ['rental_house', 'pg', 'room', 'bogithu'].includes(p.classification));
         return {
-            total: plots.length,
+            total: plots.length + rentals.length,
             available: plots.filter(p => p.status === 'available').length,
             reserved: plots.filter(p => p.status === 'reserved').length,
             sold: plots.filter(p => p.status === 'sold').length,
-            premium: plots.filter(p => p.status === 'premium').length
+            premium: plots.filter(p => p.status === 'premium').length,
+            rentals: rentals.length
         };
     }, [activeLayout]);
 
@@ -238,7 +545,12 @@ export default function UserPortal({
     const filteredPlots = useMemo(() => {
         if (!activeLayout || !activeLayout.plots) return [];
         return activeLayout.plots
-            .filter(p => !p.classification || p.classification === 'plot')
+            .filter(p => {
+                const cls = p.classification || 'plot';
+                if (filterCategory === 'rentals') return ['rental_house', 'pg', 'room', 'bogithu'].includes(cls);
+                if (filterCategory === 'available' || filterCategory === 'premium') return cls === 'plot';
+                return ['plot', 'rental_house', 'pg', 'room', 'bogithu'].includes(cls); // 'all' includes plots + rentals
+            })
             .filter(p => {
                 if (filterCategory === 'available') return p.status === 'available';
                 if (filterCategory === 'premium') return p.status === 'premium';
@@ -321,8 +633,8 @@ export default function UserPortal({
         });
 
         // Set active user session
-        localStorage.setItem('bcdi_user_session_phone', newBooking.customerPhone);
-        localStorage.setItem('bcdi_user_session_name', newBooking.customerName);
+        localStorage.setItem('property_docs_user_session_phone', newBooking.customerPhone);
+        localStorage.setItem('property_docs_user_session_name', newBooking.customerName);
         setActiveUserPhone(newBooking.customerPhone);
         setActiveUserNameState(newBooking.customerName);
 
@@ -367,7 +679,7 @@ export default function UserPortal({
         e.preventDefault();
         const trimmedPhone = searchPhone.trim();
         if (!trimmedPhone) return;
-        localStorage.setItem('bcdi_user_session_phone', trimmedPhone);
+        localStorage.setItem('property_docs_user_session_phone', trimmedPhone);
         setActiveUserPhone(trimmedPhone);
 
         // Auto-extract name if bookings match (normalized last 10 digits)
@@ -376,23 +688,23 @@ export default function UserPortal({
         if (matchingBookings.length > 0) {
             const sorted = [...matchingBookings].sort((a, b) => b.date.localeCompare(a.date));
             const name = sorted[0].customerName;
-            localStorage.setItem('bcdi_user_session_name', name);
+            localStorage.setItem('property_docs_user_session_name', name);
             setActiveUserNameState(name);
         } else {
-            localStorage.removeItem('bcdi_user_session_name');
+            localStorage.removeItem('property_docs_user_session_name');
             setActiveUserNameState('');
         }
 
         showToast(`Found bookings matching ${trimmedPhone}`, "info");
     };
 
-    const handleLogoutSession = () => {
-        localStorage.removeItem('bcdi_user_session_phone');
-        localStorage.removeItem('bcdi_user_session_name');
-        setActiveUserPhone('');
-        setActiveUserNameState('');
-        setSearchPhone('');
-        showToast("Logged out of session.", "info");
+    const handleLogoutSession = async () => {
+        try {
+            await signOut(auth);
+            showToast("Logged out.", "info");
+        } catch (error) {
+            showToast("Error logging out.", "error");
+        }
     };
 
     const currencyFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
@@ -429,14 +741,14 @@ export default function UserPortal({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }} onClick={() => setActiveTab('home')}>
                         <div style={{ width: '32px', height: '32px', borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ffffff' }}>
-                            <img src="/logo.jpg" alt="BCDI Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
+                            <img src="/logo.jpg" alt="Property Docs Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '0.5px', lineHeight: '1.2' }}>BCDI PORTAL</span>
+                                <span style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '0.5px', lineHeight: '1.2' }}>Property Docs PORTAL</span>
                                 <span style={{ fontSize: '0.58rem', background: 'rgba(99, 102, 241, 0.15)', color: 'var(--primary)', padding: '1px 4px', borderRadius: '3px', fontWeight: 600 }}>v1.0</span>
                             </div>
-                            <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 500 }}>Bharathi City Developers</span>
+                            <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 500 }}>Property Docs</span>
                         </div>
                     </div>
 
@@ -444,9 +756,8 @@ export default function UserPortal({
                     <div className="mobile-hide-nav-tabs" style={{ display: 'flex', gap: '4px', marginLeft: '12px' }}>
                         {[
                             { id: 'home', label: 'Home', icon: <Home size={14} /> },
-                            { id: 'layouts', label: 'Layout Maps', icon: <Map size={14} /> },
                             { id: 'locations', label: 'Locations', icon: <MapPin size={14} /> },
-                            { id: 'profile', label: 'My Bookings', icon: <Ticket size={14} /> },
+                            { id: 'favorites', label: 'Favorites', icon: <Heart size={14} /> },
                             { id: 'settings', label: 'Settings', icon: <Sliders size={14} /> },
                         ].map(t => (
                             <button
@@ -475,18 +786,13 @@ export default function UserPortal({
                             >
                                 {t.icon}
                                 <span>{t.label}</span>
-                                {t.id === 'profile' && userBookings.length > 0 && (
-                                    <span style={{ background: '#ef4444', color: '#ffffff', fontSize: '0.65rem', padding: '1px 5px', borderRadius: '10px', marginLeft: '4px' }}>
-                                        {userBookings.length}
-                                    </span>
-                                )}
                             </button>
                         ))}
                     </div>
                 </div>
 
                 <div className="mobile-hide-session" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    {activeUserPhone && (
+                    {authUser ? (
                         <div style={{ 
                             display: 'flex', 
                             alignItems: 'center', 
@@ -500,16 +806,8 @@ export default function UserPortal({
                             boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-primary)' }}>
-                                <span style={{ 
-                                    width: '6px', 
-                                    height: '6px', 
-                                    borderRadius: '50%', 
-                                    background: 'var(--color-available)', 
-                                    boxShadow: '0 0 8px var(--color-available)',
-                                    display: 'inline-block'
-                                }} title="Session Active" />
-                                <User size={14} style={{ color: 'var(--primary)' }} />
-                                <span>{activeUserName ? activeUserName : activeUserPhone}</span>
+                                <img src={authUser.photoURL || '/default-avatar.png'} alt="User" style={{ width: '20px', height: '20px', borderRadius: '50%' }} onError={(e) => { e.target.onerror = null; e.target.src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='gray'><path d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/></svg>" }}/>
+                                <span>{activeUserNameState || activeUserPhone || authUser.email}</span>
                             </div>
                             <div style={{ width: '1px', height: '14px', background: 'var(--border-color)' }} />
                             <button 
@@ -530,6 +828,20 @@ export default function UserPortal({
                                 <LogOut size={14} />
                             </button>
                         </div>
+                    ) : (
+                        <button 
+                            onClick={handleGoogleLogin}
+                            className="btn-primary"
+                            style={{ padding: '8px 16px', borderRadius: '30px', fontSize: '0.8rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}
+                        >
+                            <svg width="14" height="14" viewBox="0 0 24 24">
+                                <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                                <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                                <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                                <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                            </svg>
+                            Log in / Sign up
+                        </button>
                     )}
                 </div>
             </nav>
@@ -543,42 +855,44 @@ export default function UserPortal({
                         
                         {/* Hero Section Banner */}
                         <div className="hero-banner" style={{
-                            background: 'linear-gradient(135deg, rgba(118, 153, 4, 0.08) 0%, rgba(30, 41, 59, 0.5) 100%)',
+                            background: 'linear-gradient(rgba(15, 23, 42, 0.75), rgba(15, 23, 42, 0.85)), url("https://images.unsplash.com/photo-1564013799919-ab600027ffc6?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80")',
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
                             border: '1px solid var(--border-color)',
                             borderRadius: 'var(--radius-lg)',
-                            padding: '60px 40px',
+                            padding: '80px 40px',
                             textAlign: 'center',
                             position: 'relative',
                             overflow: 'hidden',
-                            boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
+                            boxShadow: '0 10px 30px rgba(0,0,0,0.2)',
                             flexShrink: 0
                         }}>
                             <div style={{ position: 'absolute', top: '-20%', left: '-10%', width: '300px', height: '300px', background: 'var(--primary-glow)', filter: 'blur(100px)', borderRadius: '50%', zIndex: 0 }} />
                             <div style={{ position: 'absolute', bottom: '-20%', right: '-10%', width: '300px', height: '300px', background: 'var(--accent-glow)', filter: 'blur(100px)', borderRadius: '50%', zIndex: 0 }} />
 
                             <div style={{ position: 'relative', zIndex: 1, maxWidth: '700px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                <span style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '2px', color: 'var(--primary)' }}>Welcome to BCDI Developers Portal</span>
-                                <h1 style={{ fontSize: 'clamp(1.8rem, 4vw, 2.6rem)', fontWeight: 800, color: 'var(--text-primary)', lineHeight: '1.25' }}>
-                                    Find Your Perfect Plot & Build Your Dream Land
+                                <span style={{ textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '2px', color: 'var(--primary)' }}>Welcome to Property Docs</span>
+                                <h1 style={{ fontSize: 'clamp(1.8rem, 4vw, 2.6rem)', fontWeight: 800, color: '#ffffff', lineHeight: '1.25' }}>
+                                    Comprehensive Property Documentation & Verification Services
                                 </h1>
-                                <p style={{ fontSize: '0.95rem', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
-                                    Explore authentic layout plans across South India. Check real-time plot availability, sizes, prices, and reserve your subdivision parcel instantly with a cinema-ticket style interface.
+                                <p style={{ fontSize: '0.95rem', color: '#cbd5e1', lineHeight: '1.6' }}>
+                                    Ensure your real estate investments are completely secure. We specialize in rigorous title verification, legal documentation, EC checks, and hassle-free registration processes across South India.
                                 </p>
                                 
                                 <div className="hero-cta-row" style={{ display: 'flex', justifyContent: 'center', gap: '12px', marginTop: '12px' }}>
                                     <button 
                                         className="btn-primary" 
-                                        onClick={() => { setActiveTab('layouts'); setIsExploring(false); }}
+                                        onClick={() => window.location.href = "mailto:support@propertydocsdevelopers.in"}
                                         style={{ padding: '12px 24px', borderRadius: '30px', fontSize: '0.88rem', fontWeight: 600, gap: '8px' }}
                                     >
-                                        Explore Map Layouts <ArrowRight size={16} />
+                                        Contact Legal Expert <ArrowRight size={16} />
                                     </button>
                                     <button 
                                         className="btn-secondary" 
                                         onClick={() => setActiveTab('locations')}
                                         style={{ padding: '12px 24px', borderRadius: '30px', fontSize: '0.88rem', fontWeight: 600 }}
                                     >
-                                        Browse Locations
+                                        Browse Verified Locations
                                     </button>
                                 </div>
                             </div>
@@ -588,21 +902,21 @@ export default function UserPortal({
                         <div className="kpi-grid-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '20px', flexShrink: 0 }}>
                             <div className="kpi-card" style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '24px', display: 'flex', alignItems: 'center', gap: '16px' }}>
                                 <div style={{ background: 'rgba(99,102,241,0.1)', color: 'var(--primary)', padding: '12px', borderRadius: '50%' }}>
-                                    <Building2 size={24} />
+                                    <ShieldCheck size={24} />
                                 </div>
                                 <div>
-                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>{database.layouts.length}</span>
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Active Projects</span>
+                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>100%</span>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Legal Compliance</span>
                                 </div>
                             </div>
 
                             <div className="kpi-card" style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '24px', display: 'flex', alignItems: 'center', gap: '16px' }}>
                                 <div style={{ background: 'rgba(16,185,129,0.1)', color: 'var(--color-available)', padding: '12px', borderRadius: '50%' }}>
-                                    <ShieldCheck size={24} />
+                                    <ClipboardCheck size={24} />
                                 </div>
                                 <div>
-                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>{globalStats.available}</span>
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Available Plots</span>
+                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>5,000+</span>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Documents Verified</span>
                                 </div>
                             </div>
 
@@ -611,19 +925,39 @@ export default function UserPortal({
                                     <CheckCircle size={24} />
                                 </div>
                                 <div>
-                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>{globalStats.sold}</span>
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Sold subdivisions</span>
+                                    <span style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', display: 'block' }}>2,500+</span>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.5px' }}>Satisfied Clients</span>
                                 </div>
                             </div>
                         </div>
 
                         {/* Interactive Project Video Walkthroughs */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', flexShrink: 0 }}>
-                            <div>
-                                <h2 style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Building2 size={18} style={{ color: 'var(--primary)' }} /> BCDI Project Video Walkthroughs
-                                </h2>
-                                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Take a virtual drone tour and explore the site development progress of our prime lands.</p>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                    <h2 style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <Video size={18} style={{ color: 'var(--primary)' }} /> Property Docs Informational Guides
+                                    </h2>
+                                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Watch our comprehensive guides on property registration, patta transfers, and legal verification.</p>
+                                </div>
+                                {ownerDistricts.length > 0 && (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                        <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Filter by District:</span>
+                                        <select 
+                                            value={videoDistrictFilter}
+                                            onChange={e => {
+                                                setVideoDistrictFilter(e.target.value);
+                                                setActiveVideo(0);
+                                            }}
+                                            style={{ padding: '8px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', outline: 'none', cursor: 'pointer', fontWeight: 600 }}
+                                        >
+                                            <option value="All">All Regions (Default)</option>
+                                            {ownerDistricts.map(d => (
+                                                <option key={d} value={d}>{d}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
                             </div>
 
                             {promoVideos.length > 0 ? (
@@ -714,22 +1048,22 @@ export default function UserPortal({
                             )}
                         </div>
 
-                        {/* Client Sliding Advertisements & Hot Listings */}
+                        {/* Our Services */}
                         <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                                 <div>
                                     <h2 style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <Percent size={18} style={{ color: 'var(--primary)' }} /> Featured BCDI Plot Advertisements
+                                        <ClipboardCheck size={18} style={{ color: 'var(--primary)' }} /> Our Expert Services
                                     </h2>
-                                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Exclusive land listings and hot deals updated directly from our admin layouts.</p>
+                                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Professional assistance for all your real estate documentation needs.</p>
                                 </div>
                             </div>
 
                             <div className="ads-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '24px' }}>
                                 
-                                {/* Ad 1: Vijayamangalam Main Road */}
+                                {/* Service 1: Title Verification */}
                                 <div className="ad-card" style={{
-                                    background: 'linear-gradient(rgba(15,18,25,0.7), rgba(15,18,25,0.9)), url("/blank_layout.png")',
+                                    background: 'linear-gradient(rgba(15,18,25,0.8), rgba(15,18,25,0.95)), url("/blank_layout.png")',
                                     backgroundSize: 'cover',
                                     backgroundPosition: 'center',
                                     border: '1px solid var(--border-color)',
@@ -741,39 +1075,21 @@ export default function UserPortal({
                                     boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
                                     transition: 'transform 0.3s ease, border-color 0.3s ease'
                                 }}>
-                                    <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
+                                    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px', flex: 1 }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <span style={{ background: '#a3c90e', color: '#000', fontSize: '0.62rem', fontWeight: 800, padding: '3px 8px', borderRadius: '10px', textTransform: 'uppercase' }}>Fast Selling</span>
-                                            <span style={{ color: '#ffffff', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                                                <MapPin size={12} style={{ color: '#a3c90e' }} /> Vijayamangalam
-                                            </span>
+                                            <span style={{ background: '#a3c90e', color: '#000', fontSize: '0.62rem', fontWeight: 800, padding: '3px 8px', borderRadius: '10px', textTransform: 'uppercase' }}>Most Popular</span>
+                                            <ShieldCheck size={20} style={{ color: '#a3c90e' }} />
                                         </div>
-                                        <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#ffffff', marginTop: '4px' }}>BCDI Prime Meadows - Phase 1</h3>
-                                        <p style={{ fontSize: '0.78rem', color: '#9ca3af', lineHeight: '1.5' }}>
-                                            Premium gated land plots starting from 150m² with 9.00m internal wide roads and dual highway access connectivity.
+                                        <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#ffffff', marginTop: '4px' }}>Property Title Verification</h3>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', lineHeight: '1.6' }}>
+                                            Thorough 30-year parent document tracing, Encumbrance Certificate (EC) analysis, and legal scrutiny to ensure the property is 100% free of litigations and disputes.
                                         </p>
-                                        <div style={{ display: 'flex', gap: '16px', marginTop: 'auto', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
-                                            <div>
-                                                <span style={{ display: 'block', fontSize: '0.65rem', color: '#9ca3af' }}>Price per m²</span>
-                                                <strong style={{ color: '#a3c90e', fontSize: '0.9rem' }}>₹4,500 / m²</strong>
-                                            </div>
-                                            <div>
-                                                <span style={{ display: 'block', fontSize: '0.65rem', color: '#9ca3af' }}>Availability</span>
-                                                <strong style={{ color: '#ffffff', fontSize: '0.9rem' }}>Booking Open</strong>
-                                            </div>
-                                        </div>
                                     </div>
-                                    <button 
-                                        onClick={() => handleExploreLayoutFromAd('default', 'Tamil Nadu', 'Erode')}
-                                        style={{ width: '100%', padding: '12px', background: '#a3c90e', color: '#000', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                                    >
-                                        Open Layout Map <ChevronRight size={14} />
-                                    </button>
                                 </div>
 
-                                {/* Ad 2: Custom Layout / Luxury Zone */}
+                                {/* Service 2: Registration & Patta */}
                                 <div className="ad-card" style={{
-                                    background: 'linear-gradient(rgba(15,18,25,0.7), rgba(15,18,25,0.9)), url("/blank_layout.png")',
+                                    background: 'linear-gradient(rgba(15,18,25,0.8), rgba(15,18,25,0.95)), url("/blank_layout.png")',
                                     backgroundSize: 'cover',
                                     backgroundPosition: 'bottom',
                                     border: '1px solid var(--border-color)',
@@ -785,41 +1101,19 @@ export default function UserPortal({
                                     boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
                                     transition: 'transform 0.3s ease, border-color 0.3s ease'
                                 }}>
-                                    <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
+                                    <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px', flex: 1 }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <span style={{ background: '#a855f7', color: '#ffffff', fontSize: '0.62rem', fontWeight: 800, padding: '3px 8px', borderRadius: '10px', textTransform: 'uppercase' }}>Exclusive Deal</span>
-                                            <span style={{ color: '#ffffff', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                                                <MapPin size={12} style={{ color: '#a855f7' }} /> Coimbatore
-                                            </span>
+                                            <span style={{ background: '#a855f7', color: '#ffffff', fontSize: '0.62rem', fontWeight: 800, padding: '3px 8px', borderRadius: '10px', textTransform: 'uppercase' }}>Essential</span>
+                                            <ClipboardCheck size={20} style={{ color: '#a855f7' }} />
                                         </div>
-                                        <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#ffffff', marginTop: '4px' }}>BCDI Green Acres - Premium Corners</h3>
-                                        <p style={{ fontSize: '0.78rem', color: '#9ca3af', lineHeight: '1.5' }}>
-                                            Corner plots situated in lush green surroundings with individual water connections, ready for construction.
+                                        <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#ffffff', marginTop: '4px' }}>Registration & Patta Transfer</h3>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', lineHeight: '1.6' }}>
+                                            End-to-end assistance for Sub-Registrar office registrations, sale deed drafting, and seamless name transfer for Patta, Chitta, and property tax records.
                                         </p>
-                                        <div style={{ display: 'flex', gap: '16px', marginTop: 'auto', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
-                                            <div>
-                                                <span style={{ display: 'block', fontSize: '0.65rem', color: '#9ca3af' }}>Price per m²</span>
-                                                <strong style={{ color: '#a855f7', fontSize: '0.9rem' }}>₹6,200 / m²</strong>
-                                            </div>
-                                            <div>
-                                                <span style={{ display: 'block', fontSize: '0.65rem', color: '#9ca3af' }}>Occupancy status</span>
-                                                <strong style={{ color: '#ffffff', fontSize: '0.9rem' }}>Limited Slots</strong>
-                                            </div>
-                                        </div>
                                     </div>
-                                    <button 
-                                        onClick={() => {
-                                            // Fallback to first available layout or default
-                                            const l = database.layouts[0];
-                                            handleExploreLayoutFromAd(l.id, l.state || 'Tamil Nadu', l.district || 'Erode');
-                                        }}
-                                        style={{ width: '100%', padding: '12px', background: '#a855f7', color: '#ffffff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                                    >
-                                        Open Layout Map <ChevronRight size={14} />
-                                    </button>
                                 </div>
 
-                                {/* Ad 3: general booking promo */}
+                                {/* Service 3: Legal Consultation */}
                                 <div className="ad-card" style={{
                                     background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.8) 0%, rgba(139, 92, 246, 0.8) 100%)',
                                     border: '1px solid rgba(255,255,255,0.1)',
@@ -832,24 +1126,116 @@ export default function UserPortal({
                                 }}>
                                     <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px', flex: 1 }}>
                                         <div style={{ background: 'rgba(255,255,255,0.15)', width: '38px', height: '38px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                            <Percent size={20} />
+                                            <User size={20} />
                                         </div>
-                                        <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Exclusive Booking Discount</h3>
-                                        <p style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.85)', lineHeight: '1.5' }}>
-                                            Book your plot reservation online today and secure a flat ₹10,000 off on the final land registry cost. Minimum booking advance ₹10,000.
-                                        </p>
-                                        <p style={{ fontSize: '0.72rem', fontStyle: 'italic', color: 'rgba(255,255,255,0.7)', marginTop: '4px' }}>
-                                            *Offer valid on bookings confirmed by admins within 7 days of online submission.
+                                        <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Expert Legal Consultation</h3>
+                                        <p style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.85)', lineHeight: '1.6' }}>
+                                            Get direct consultations with top-tier real estate advocates. We provide actionable legal opinions for property inheritance, partitions, and dispute resolutions.
                                         </p>
                                     </div>
                                     <button 
-                                        onClick={() => { setActiveTab('layouts'); setIsExploring(false); }}
-                                        style={{ width: '100%', padding: '12px', background: 'rgba(255,255,255,0.15)', color: '#ffffff', border: 'none', borderTop: '1px solid rgba(255,255,255,0.2)', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                        onClick={() => window.location.href = "mailto:support@propertydocsdevelopers.in"}
+                                        style={{ width: '100%', padding: '14px', background: 'rgba(255,255,255,0.15)', color: '#ffffff', border: 'none', borderTop: '1px solid rgba(255,255,255,0.2)', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                                     >
-                                        Explore and Reserve <ArrowRight size={14} />
+                                        Book a Consultation <ArrowRight size={14} />
                                     </button>
                                 </div>
+                            </div>
+                        </div>
 
+                        {/* Why Choose Property Docs */}
+                        <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-lg)', padding: '40px', marginTop: '20px' }}>
+                            <div style={{ textAlign: 'center', marginBottom: '32px', maxWidth: '600px', margin: '0 auto 32px auto' }}>
+                                <h2 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>Why Choose Property Docs?</h2>
+                                <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '8px', lineHeight: '1.5' }}>We are a team of seasoned legal experts, real estate analysts, and compliance officers dedicated to making property transactions secure and transparent.</p>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '24px' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
+                                    <div style={{ background: 'var(--primary-glow)', padding: '16px', borderRadius: '50%', color: 'var(--primary)' }}><ShieldCheck size={28} /></div>
+                                    <h4 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Rigorous Due Diligence</h4>
+                                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>We leave no stone unturned. Our experts trace parent documents back 30+ years to rule out any potential litigation risks.</p>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
+                                    <div style={{ background: 'var(--primary-glow)', padding: '16px', borderRadius: '50%', color: 'var(--primary)' }}><Users size={28} /></div>
+                                    <h4 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Trusted by Thousands</h4>
+                                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Over 2,500 satisfied clients have secured their real estate investments with our comprehensive legal verification.</p>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
+                                    <div style={{ background: 'var(--primary-glow)', padding: '16px', borderRadius: '50%', color: 'var(--primary)' }}><FileText size={28} /></div>
+                                    <h4 style={{ fontSize: '1.1rem', fontWeight: 700 }}>End-to-End Registration</h4>
+                                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>From drafting sale deeds to registering at the sub-registrar office, we handle the entire process on your behalf.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* FAQ Section */}
+                        <div style={{ marginTop: '20px' }}>
+                            <div style={{ textAlign: 'center', marginBottom: '32px' }}>
+                                <h2 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)' }}>Frequently Asked Questions</h2>
+                                <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '8px' }}>Got questions? We have answers.</p>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '800px', margin: '0 auto' }}>
+                                {[
+                                    { q: "What is an Encumbrance Certificate (EC)?", a: "An EC is a legal document that confirms a property is free from legal or financial liabilities, such as unpaid loans or mortgages. It is crucial for verifying clear title ownership." },
+                                    { q: "How long does a title verification take?", a: "Typically, a thorough 30-year parent document tracing and title verification takes about 3 to 5 business days, depending on the availability of historical records." },
+                                    { q: "Do you assist with Patta transfer?", a: "Yes, we handle end-to-end Patta and Chitta name transfers after the sale deed registration is completed, ensuring your revenue records are fully updated." },
+                                    { q: "Can I get a legal opinion remotely?", a: "Absolutely. You can upload copies of your property documents securely through our portal, and our legal experts will provide a detailed legal opinion report via email." }
+                                ].map((faq, i) => (
+                                    <div key={i} style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '20px' }}>
+                                        <h4 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <HelpCircle size={16} style={{ color: 'var(--primary)' }} /> {faq.q}
+                                        </h4>
+                                        <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: '1.5', paddingLeft: '24px' }}>{faq.a}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Contact & Footer Section */}
+                        <div style={{ marginTop: '40px', marginBottom: '20px' }}>
+                            <div style={{ background: 'linear-gradient(135deg, rgba(15,18,25,1) 0%, rgba(30,41,59,1) 100%)', borderRadius: 'var(--radius-lg)', padding: '48px', color: '#fff', border: '1px solid rgba(255,255,255,0.1)' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '40px', marginBottom: '40px' }}>
+                                    
+                                    {/* Company Info */}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                        <h3 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--primary)' }}>Property Docs</h3>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', lineHeight: '1.6' }}>
+                                            Your trusted partner for all real estate legal verifications and document processing across South India.
+                                        </p>
+                                        <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
+                                            <a href="#" style={{ color: '#9ca3af', textDecoration: 'none', fontSize: '0.85rem' }}>LinkedIn</a>
+                                            <a href="#" style={{ color: '#9ca3af', textDecoration: 'none', fontSize: '0.85rem' }}>YouTube</a>
+                                        </div>
+                                    </div>
+
+                                    {/* Quick Links */}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                        <h4 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Quick Links</h4>
+                                        <a href="#" onClick={(e) => { e.preventDefault(); setActiveTab('locations'); }} style={{ color: '#9ca3af', fontSize: '0.85rem', textDecoration: 'none' }}>Browse Locations</a>
+                                        <a href="#" style={{ color: '#9ca3af', fontSize: '0.85rem', textDecoration: 'none' }}>Legal Services</a>
+                                        <a href="#" style={{ color: '#9ca3af', fontSize: '0.85rem', textDecoration: 'none' }}>Privacy Policy</a>
+                                        <a href="#" style={{ color: '#9ca3af', fontSize: '0.85rem', textDecoration: 'none' }}>Terms of Service</a>
+                                    </div>
+
+                                    {/* Contact Us */}
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                        <h4 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Contact Us</h4>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <MapPin size={14} /> 123 Legal Avenue, Chennai, TN
+                                        </p>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <Phone size={14} /> +91 98765 43210
+                                        </p>
+                                        <p style={{ fontSize: '0.85rem', color: '#9ca3af', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <Mail size={14} /> support@propertydocsdevelopers.in
+                                        </p>
+                                    </div>
+
+                                </div>
+
+                                <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '24px', textAlign: 'center', color: '#6b7280', fontSize: '0.8rem' }}>
+                                    &copy; {new Date().getFullYear()} Property Docs. All rights reserved. Designed for secure real estate transactions.
+                                </div>
                             </div>
                         </div>
 
@@ -1052,6 +1438,9 @@ export default function UserPortal({
                                             <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--color-sold)' }}>
                                                 <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--color-sold)' }} /> Sold ({plotsCount.sold})
                                             </span>
+                                            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#ec4899' }}>
+                                                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#ec4899' }} /> Rentals ({plotsCount.rentals})
+                                            </span>
                                         </div>
 
                                         {/* Filters */}
@@ -1076,6 +1465,13 @@ export default function UserPortal({
                                                 style={{ padding: '3px 6px', fontSize: '0.68rem', border: 'none', borderRadius: '2px', cursor: 'pointer' }}
                                             >
                                                 Premium
+                                            </button>
+                                            <button 
+                                                onClick={() => setFilterCategory('rentals')} 
+                                                className={`btn-filter ${filterCategory === 'rentals' ? 'active' : ''}`}
+                                                style={{ padding: '3px 6px', fontSize: '0.68rem', border: 'none', borderRadius: '2px', cursor: 'pointer' }}
+                                            >
+                                                Rentals
                                             </button>
                                         </div>
                                     </div>
@@ -1507,265 +1903,431 @@ export default function UserPortal({
 
                 {/* 3. LOCATIONS DIRECTORY TAB */}
                 {activeTab === 'locations' && (
-                    <div style={{ flex: 1, overflowY: 'auto', padding: '32px 24px' }} className="animate-fade-in tab-content-scroll">
-                        <div style={{ marginBottom: '24px' }}>
-                            <h2 style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)' }}>Locations Directory</h2>
-                            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Browse land subdivision projects grouped by cities/districts in our database.</p>
-                        </div>
-
-                        {/* List out states & districts directories */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-                            {uniqueStates.map(stateName => {
-                                const districts = [...new Set(database.layouts
-                                    .filter(l => (l.state || "Tamil Nadu") === stateName)
-                                    .map(l => l.district || "Erode"))];
-
-                                return (
-                                    <div key={stateName} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                        <h3 style={{ fontSize: '1rem', color: 'var(--primary)', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '1px' }}>
-                                            {stateName}
-                                        </h3>
-                                        
-                                        <div className="locations-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
-                                            {districts.map(distName => {
-                                                const layoutsInDist = database.layouts.filter(l => 
-                                                    (l.state || "Tamil Nadu") === stateName && 
-                                                    (l.district || "Erode") === distName
-                                                );
-                                                
-                                                const totalPlots = layoutsInDist.reduce((sum, l) => sum + l.plots.filter(p => !p.classification || p.classification === 'plot').length, 0);
-                                                const availPlots = layoutsInDist.reduce((sum, l) => sum + l.plots.filter(p => p.status === 'available' || p.status === 'premium').length, 0);
-
-                                                return (
-                                                    <div 
-                                                        key={distName}
-                                                        onClick={() => {
-                                                            setSelectedLocation({
-                                                                state: stateName,
-                                                                district: distName,
-                                                                layoutId: layoutsInDist[0]?.id || ''
-                                                            });
-                                                            setIsExploring(true);
-                                                            setActiveTab('layouts');
-                                                        }}
-                                                        style={{
-                                                            background: 'var(--bg-panel)',
-                                                            border: '1px solid var(--border-color)',
-                                                            borderRadius: 'var(--radius-md)',
-                                                            padding: '20px',
-                                                            cursor: 'pointer',
-                                                            display: 'flex',
-                                                            flexDirection: 'column',
-                                                            gap: '12px',
-                                                            transition: 'all 0.2s ease',
-                                                            boxShadow: '0 4px 10px rgba(0,0,0,0.1)'
-                                                        }}
-                                                        className="location-directory-card"
-                                                    >
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                                                            <div>
-                                                                <h4 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)' }}>{distName}</h4>
-                                                                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{layoutsInDist.length} {layoutsInDist.length === 1 ? 'Project' : 'Projects'}</span>
-                                                            </div>
-                                                            <div style={{ background: 'var(--primary-glow)', color: 'var(--primary)', padding: '6px', borderRadius: '50%' }}>
-                                                                <MapPin size={16} />
-                                                            </div>
-                                                        </div>
-
-                                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '12px', fontSize: '0.75rem' }}>
-                                                            <div>
-                                                                <span style={{ color: 'var(--text-muted)', display: 'block' }}>Total Plots</span>
-                                                                <strong style={{ color: 'var(--text-primary)' }}>{totalPlots} Plots</strong>
-                                                            </div>
-                                                            <div>
-                                                                <span style={{ color: 'var(--text-muted)', display: 'block' }}>Available</span>
-                                                                <strong style={{ color: 'var(--color-available)' }}>{availPlots} Plots</strong>
-                                                            </div>
-                                                        </div>
-                                                        
-                                                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 600, marginTop: '4px' }}>
-                                                            Browse layouts in {distName} <ChevronRight size={12} />
-                                                        </span>
-                                                    </div>
-                                                );
-                                            })}
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }} className="animate-fade-in">
+                        
+                        {/* TOP NAVBAR (Search & Filters) */}
+                        <div style={{ 
+                            height: '64px', 
+                            background: 'var(--bg-panel)', 
+                            borderBottom: '1px solid var(--border-color)', 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            padding: '0 16px',
+                            gap: '12px',
+                            zIndex: 20
+                        }}>
+                            {/* Search Box */}
+                            <div style={{ flex: 1, maxWidth: '500px', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                {isLoaded ? (
+                                    <StandaloneSearchBox
+                                        onLoad={onSearchBoxLoad}
+                                        onPlacesChanged={onPlacesChanged}
+                                    >
+                                        <div style={{ position: 'relative', width: '100%' }}>
+                                            <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                                            <input
+                                                type="text"
+                                                placeholder="City, Neighbourhood, Address..."
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '10px 12px 10px 40px',
+                                                    borderRadius: 'var(--radius-sm)',
+                                                    border: '1px solid var(--border-color)',
+                                                    background: 'var(--bg-panel)',
+                                                    color: 'var(--text-primary)',
+                                                    fontSize: '0.9rem'
+                                                }}
+                                                value={userSearchText}
+                                                onChange={(e) => setUserSearchText(e.target.value)}
+                                            />
+                                            {userSearchText && (
+                                                <X size={16} onClick={clearSearch} style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', cursor: 'pointer' }} />
+                                            )}
                                         </div>
-                                    </div>
-                                );
-                            })}
+                                    </StandaloneSearchBox>
+                                ) : null}
+                                <button onClick={handleCurrentLocation} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }} title="Use My Location">
+                                    <MapPin size={16} />
+                                </button>
+                            </div>
+
+                            {/* Filters (Visual Placeholders matching reference) */}
+                            <select style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+                                <option>Min Price</option>
+                            </select>
+                            <select style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
+                                <option>Max Price</option>
+                            </select>
+                            <select style={{ padding: '8px 12px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-panel)', color: 'var(--text-primary)', display: 'none' /* hidden on small screens */ }} className="hide-mobile">
+                                <option>Property Type</option>
+                            </select>
+                            
+                            <button className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', borderRadius: '4px' }}>
+                                <Search size={16} /> Search
+                            </button>
                         </div>
 
+                        {/* MAIN CONTENT SPLIT */}
+                        <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+                            
+                            {/* LEFT SIDEBAR (Results) */}
+                            <div style={{ 
+                                width: isDirectoryOpen ? '380px' : '0px', 
+                                background: 'var(--bg-panel)', 
+                                borderRight: isDirectoryOpen ? '1px solid var(--border-color)' : 'none', 
+                                overflowY: 'auto',
+                                overflowX: 'hidden', 
+                                display: 'flex', 
+                                flexDirection: 'column',
+                                zIndex: 10,
+                                flexShrink: 0,
+                                transition: 'all 0.3s ease'
+                            }}>
+                                <div style={{ padding: '16px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-main)' }}>
+                                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                        {userSearchCoords ? `Properties within 10km (${displayLocations.length})` : 'Locations Directory'}
+                                    </h3>
+                                    {userSearchCoords && displayLocations.length === 0 && (
+                                        <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '8px' }}>
+                                            Please refine your search criteria. Suggestions:
+                                        </p>
+                                    )}
+                                    {userSearchCoords && displayLocations.length === 0 && (
+                                            <ul style={{ paddingLeft: '20px', marginTop: '4px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                                <li>Modify your search criteria</li>
+                                                <li>Update your search location</li>
+                                                <li>Broaden your map area</li>
+                                            </ul>
+                                    )}
+                                </div>
+                                
+                                <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                    {userSearchCoords ? (
+                                        displayLocations.map(loc => {
+                                            const isOwner = loc.isOwnerListing;
+                                            const totalPlots = isOwner ? 1 : (loc.plots ? loc.plots.filter(p => !p.classification || p.classification === 'plot').length : 0);
+                                            const availPlots = isOwner ? 1 : (loc.plots ? loc.plots.filter(p => p.status === 'available' || p.status === 'premium').length : 0);
+                                            
+                                            return (
+                                                <div 
+                                                    key={loc.id}
+                                                    onClick={() => {
+                                                        if (isOwner) return;
+                                                        setSelectedLocation({
+                                                            state: loc.state || "Tamil Nadu",
+                                                            district: loc.district || "Erode",
+                                                            layoutId: loc.id
+                                                        });
+                                                        setIsExploring(true);
+                                                        setActiveTab('layouts');
+                                                    }}
+                                                    style={{
+                                                        background: 'var(--bg-main)',
+                                                        border: '1px solid var(--border-color)',
+                                                        borderRadius: 'var(--radius-md)',
+                                                        padding: '16px',
+                                                        cursor: isOwner ? 'default' : 'pointer',
+                                                        display: 'flex',
+                                                        flexDirection: 'column',
+                                                        gap: '8px',
+                                                        transition: 'all 0.2s ease',
+                                                        boxShadow: '0 2px 5px rgba(0,0,0,0.05)'
+                                                    }}
+                                                    className="location-directory-card"
+                                                >
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                                        <div>
+                                                            <h4 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>{loc.name}</h4>
+                                                            {loc.distance !== undefined && (
+                                                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{loc.distance.toFixed(1)} km away</span>
+                                                            )}
+                                                        </div>
+                                                        {(() => {
+                                                            let bgClass = 'var(--primary-glow)';
+                                                            let iconColor = 'var(--primary)';
+                                                            
+                                                            if (isOwner) {
+                                                                switch (loc.category) {
+                                                                    case 'rental_house': bgClass = 'rgba(147, 51, 234, 0.1)'; iconColor = '#9333ea'; break;
+                                                                    case 'pg': bgClass = 'rgba(219, 39, 119, 0.1)'; iconColor = '#db2777'; break;
+                                                                    case 'room': bgClass = 'rgba(234, 88, 12, 0.1)'; iconColor = '#ea580c'; break;
+                                                                    case 'bogithu': bgClass = 'rgba(2, 132, 199, 0.1)'; iconColor = '#0284c7'; break;
+                                                                    default: bgClass = 'rgba(22, 163, 74, 0.1)'; iconColor = '#16a34a'; break;
+                                                                }
+                                                            }
+
+                                                            return (
+                                                                <div style={{ background: bgClass, color: iconColor, padding: '6px', borderRadius: '50%' }}>
+                                                                    <MapPin size={16} />
+                                                                </div>
+                                                            );
+                                                        })()}
+                                                    </div>
+
+                                                    {isOwner ? (
+                                                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                                                            <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                                                                {loc.category === 'bogithu' ? `₹${Number(loc.bogithuAmount).toLocaleString()} for ${loc.bogithuYears} Yrs` : `₹${Number(loc.rentAmount).toLocaleString()} / month`}
+                                                            </div>
+                                                            <div>Owner: {loc.contactName}</div>
+                                                            <div>Ph: {loc.contactPhone}</div>
+                                                            {loc.landmark && <div>Landmark: {loc.landmark}</div>}
+                                                            {loc.description && (
+                                                                <div style={{ marginTop: '8px', fontStyle: 'italic', color: 'var(--text-muted)' }}>
+                                                                    "{loc.description}"
+                                                                </div>
+                                                            )}
+                                                            {loc.media && loc.media.length > 0 && (
+                                                                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', marginTop: '12px' }}>
+                                                                    {loc.media.map((m, idx) => (
+                                                                        <div key={idx} style={{ flexShrink: 0, width: '100px', height: '70px', borderRadius: '4px', overflow: 'hidden', background: '#000', position: 'relative' }}>
+                                                                            {m.type === 'video' ? (
+                                                                                <>
+                                                                                    <video src={m.url} style={{ width: '100%', height: '100%', objectFit: 'cover' }} controls />
+                                                                                </>
+                                                                            ) : (
+                                                                                <img src={m.url} alt="property" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                                            )}
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                            <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                                                                <button 
+                                                                    className="btn-primary" 
+                                                                    style={{ flex: 1, padding: '8px' }} 
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        if (!authUser) {
+                                                                            handleGoogleLogin();
+                                                                            return;
+                                                                        }
+                                                                        setSelectedContactListing(loc);
+                                                                        setContactModalOpen(true);
+                                                                    }}
+                                                                >
+                                                                    {authUser ? 'Show Contact' : 'Log in to Contact'}
+                                                                </button>
+                                                                <button
+                                                                    className="btn-secondary"
+                                                                    style={{ padding: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        if (!authUser) {
+                                                                            handleGoogleLogin();
+                                                                            return;
+                                                                        }
+                                                                        toggleFavorite(loc.id);
+                                                                    }}
+                                                                >
+                                                                    <svg width="20" height="20" viewBox="0 0 24 24" fill={isFavorite(loc.id) ? "#ef4444" : "none"} stroke={isFavorite(loc.id) ? "#ef4444" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                                                                    </svg>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <div style={{ display: 'flex', gap: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '8px', fontSize: '0.8rem' }}>
+                                                            <div>
+                                                                <span style={{ color: 'var(--text-muted)' }}>Total: </span>
+                                                                <strong style={{ color: 'var(--text-primary)' }}>{totalPlots}</strong>
+                                                            </div>
+                                                            <div>
+                                                                <span style={{ color: 'var(--text-muted)' }}>Available: </span>
+                                                                <strong style={{ color: 'var(--color-available)' }}>{availPlots}</strong>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })
+                                    ) : (
+                                        uniqueStates.map(stateName => {
+                                            const dists = displayLocations.filter(l => (l.state || "Tamil Nadu") === stateName);
+                                            if (dists.length === 0) return null;
+                                            
+                                            const districts = [...new Set(dists.map(l => l.district || "Erode"))];
+
+                                            return (
+                                                <div key={stateName} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                                    <h4 style={{ fontSize: '0.9rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase' }}>
+                                                        {stateName}
+                                                    </h4>
+                                                    
+                                                    {districts.map(distName => {
+                                                        const layoutsInDist = dists.filter(l => (l.district || "Erode") === distName && !l.isOwnerListing);
+                                                        const ownersInDist = dists.filter(l => (l.district || "Erode") === distName && l.isOwnerListing);
+                                                        const isExpanded = expandedDistricts[distName];
+                                                        
+                                                        return (
+                                                            <div key={distName} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                                                <div 
+                                                                    onClick={() => toggleDistrict(distName)}
+                                                                    style={{
+                                                                        background: 'var(--bg-main)',
+                                                                        border: '1px solid var(--border-color)',
+                                                                        borderRadius: 'var(--radius-sm)',
+                                                                        padding: '12px',
+                                                                        cursor: 'pointer',
+                                                                        display: 'flex',
+                                                                        flexDirection: 'column',
+                                                                        gap: '8px'
+                                                                    }}
+                                                                    className="location-directory-card"
+                                                                >
+                                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                        <strong style={{ fontSize: '0.95rem' }}>{distName}</strong>
+                                                                        {isExpanded ? <ChevronRight size={14} color="var(--primary)" style={{transform: 'rotate(90deg)', transition: '0.2s'}} /> : <ChevronRight size={14} color="var(--primary)" style={{transition: '0.2s'}} />}
+                                                                    </div>
+                                                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                                                        {layoutsInDist.length} Projects, {ownersInDist.length} Rentals
+                                                                    </div>
+                                                                </div>
+                                                                
+                                                                {isExpanded && ownersInDist.length > 0 && (
+                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingLeft: '12px', marginTop: '4px', borderLeft: '2px solid var(--border-color)', marginLeft: '6px' }}>
+                                                                        {ownersInDist.map(rental => (
+                                                                            <div
+                                                                                key={rental.id}
+                                                                                onClick={() => {
+                                                                                    if (rental.lat && rental.lng) {
+                                                                                        setFocusedLocation(rental);
+                                                                                    }
+                                                                                }}
+                                                                                style={{
+                                                                                    padding: '8px',
+                                                                                    background: 'var(--bg-panel)',
+                                                                                    borderRadius: '4px',
+                                                                                    cursor: 'pointer',
+                                                                                    fontSize: '0.85rem',
+                                                                                    border: '1px solid transparent',
+                                                                                    transition: 'border 0.2s ease',
+                                                                                    display: 'flex',
+                                                                                    flexDirection: 'column',
+                                                                                    gap: '4px'
+                                                                                }}
+                                                                                onMouseEnter={e => e.currentTarget.style.border = '1px solid var(--primary)'}
+                                                                                onMouseLeave={e => e.currentTarget.style.border = '1px solid transparent'}
+                                                                            >
+                                                                                <div style={{ fontWeight: 600 }}>{rental.name || 'Property'}</div>
+                                                                                <div style={{ color: 'var(--text-secondary)' }}>
+                                                                                    {rental.category === 'bogithu' ? `₹${Number(rental.bogithuAmount).toLocaleString()} / ${rental.bogithuYears} Yrs` : `₹${Number(rental.rentAmount).toLocaleString()}/mo`}
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* RIGHT SIDE MAP */}
+                            <div style={{ flex: 1, position: 'relative', display: 'flex' }}>
+                                <div 
+                                    onClick={() => setIsDirectoryOpen(!isDirectoryOpen)}
+                                    style={{
+                                        position: 'absolute',
+                                        left: 0,
+                                        top: '16px',
+                                        zIndex: 100,
+                                        background: 'var(--bg-panel)',
+                                        border: '1px solid var(--border-color)',
+                                        borderLeft: 'none',
+                                        borderRadius: '0 8px 8px 0',
+                                        padding: '10px 4px',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        boxShadow: '2px 0 8px rgba(0,0,0,0.1)'
+                                    }}
+                                    title={isDirectoryOpen ? "Collapse Directory" : "Expand Directory"}
+                                >
+                                    {isDirectoryOpen ? <ChevronLeft size={18} color="var(--primary)" /> : <ChevronRight size={18} color="var(--primary)" />}
+                                </div>
+                                <div style={{ flex: 1, position: 'relative' }}>
+                                    <GlobalMap 
+                                        locations={filteredLocations} 
+                                        center={focusedLocation ? { lat: focusedLocation.lat, lng: focusedLocation.lng } : userSearchCoords} 
+                                        zoom={focusedLocation || userSearchCoords ? 13 : null} 
+                                        focusedLocation={focusedLocation}
+                                        onFilteredLocationsChange={setDrawnFilteredLocations}
+                                        clearBoundaryTrigger={clearBoundaryTrigger}
+                                        authUser={authUser}
+                                        onLoginReq={handleGoogleLogin}
+                                        isFavorite={isFavorite}
+                                        onToggleFavorite={toggleFavorite}
+                                        onContactOwner={(loc) => {
+                                            setSelectedContactListing(loc);
+                                            setContactModalOpen(true);
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 )}
 
-                {/* 4. MY BOOKINGS / PROFILE TAB */}
-                {activeTab === 'profile' && (
-                    <div style={{ flex: 1, overflowY: 'auto', padding: '32px 24px' }} className="animate-fade-in tab-content-scroll">
-                        <div style={{ marginBottom: '24px' }}>
-                            <h2 style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)' }}>My Bookings Dashboard</h2>
-                            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>View, search, and manage your plot booking reservations and ticket receipts.</p>
-                        </div>
-
-                        {!activeUserPhone ? (
-                            /* Login / Lookup Lookup session form */
-                            <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}>
-                                <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-lg)', padding: '32px', width: '100%', maxWidth: '440px', boxShadow: '0 10px 30px rgba(0,0,0,0.2)' }}>
-                                    <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-                                        <div style={{ display: 'inline-flex', padding: '12px', background: 'var(--primary-glow)', color: 'var(--primary)', borderRadius: '50%', marginBottom: '12px' }}>
-                                            <Ticket size={28} />
-                                        </div>
-                                        <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>Retrieve Your Bookings</h3>
-                                        <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>Enter the 10-digit mobile phone number used during plot checkout to retrieve your ticket stubs.</p>
-                                    </div>
-
-                                    <form onSubmit={handleSearchBookingsByPhone} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                        <div className="form-group">
-                                            <label>Registered Phone Number</label>
-                                            <input 
-                                                type="tel" 
-                                                required 
-                                                pattern="[0-9]{10}"
-                                                placeholder="e.g. 9876543210"
-                                                value={searchPhone}
-                                                onChange={e => setSearchPhone(e.target.value)}
-                                                style={{ width: '100%' }}
-                                            />
-                                        </div>
-
-                                        <button type="submit" className="btn-primary" style={{ width: '100%', padding: '12px', fontSize: '0.88rem' }}>
-                                            Search Reservation Receipts
-                                        </button>
-                                    </form>
-                                    
-                                    <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '16px', fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <Info size={12} />
-                                        <span>Your contact info is preserved securely in your active local session.</span>
-                                    </div>
-                                </div>
+                {/* FAVORITES TAB */}
+                {activeTab === 'favorites' && (
+                    <div style={{ flex: 1, overflowY: 'auto', padding: '24px', background: 'var(--bg-main)' }} className="animate-fade-in">
+                        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '24px', color: 'var(--text-primary)' }}>My Favorites</h2>
+                        {!authUser ? (
+                            <div style={{ textAlign: 'center', padding: '40px 20px' }}>
+                                <Heart size={48} style={{ color: 'var(--text-muted)', marginBottom: '16px' }} />
+                                <h3 style={{ fontSize: '1.2rem', marginBottom: '8px' }}>Log in to view favorites</h3>
+                                <p style={{ color: 'var(--text-secondary)', marginBottom: '20px' }}>Sign in to save and view your favorite rental properties.</p>
+                                <button className="btn-primary" onClick={handleGoogleLogin} style={{ padding: '10px 24px', fontSize: '1rem' }}>Log in / Sign up</button>
                             </div>
                         ) : (
-                            /* User Bookings results dashboard list */
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                                <div className="bookings-profile-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-panel)', border: '1px solid var(--border-color)', padding: '16px 20px', borderRadius: 'var(--radius-md)' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                        <div style={{ background: 'var(--primary-glow)', color: 'var(--primary)', padding: '8px', borderRadius: '50%' }}>
-                                            <User size={18} />
-                                        </div>
-                                        <div>
-                                            <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: 600 }}>
-                                                {activeUserName ? "Active Customer Profile:" : "Active Session Client Phone:"}
-                                            </span>
-                                            <strong style={{ display: 'block', fontSize: '1rem', color: 'var(--text-primary)' }}>
-                                                {activeUserName ? activeUserName : activeUserPhone}
-                                            </strong>
-                                            {activeUserName && (
-                                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                                    {activeUserPhone}
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <div className="profile-actions" style={{ display: 'flex', gap: '8px' }}>
-                                        <button className="btn-secondary" onClick={() => { setActiveTab('layouts'); setIsExploring(false); }} style={{ fontSize: '0.75rem', padding: '8px 14px' }}>
-                                            Book another Plot
-                                        </button>
-                                        <button className="btn-secondary" onClick={handleLogoutSession} style={{ borderColor: 'rgba(239,68,68,0.2)', color: '#ef4444', fontSize: '0.75rem', padding: '8px 14px' }}>
-                                            Close Session
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {userBookings.length === 0 ? (
-                                    <div style={{ background: 'var(--bg-panel)', border: '1px dashed var(--border-color)', padding: '60px 20px', textAlign: 'center', borderRadius: 'var(--radius-lg)', color: 'var(--text-muted)' }}>
-                                        <Ticket size={48} style={{ opacity: 0.15, marginBottom: '16px' }} />
-                                        <h3 style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', fontWeight: 600 }}>No Bookings Logged</h3>
-                                        <p style={{ fontSize: '0.8rem', marginTop: '6px', maxWidth: '380px', margin: '6px auto 0 auto' }}>No plot reservations are registered with mobile number {activeUserPhone} in our database records. Select a plot in the Layout Maps tab to create a booking!</p>
-                                    </div>
-                                ) : (
-                                    /* Render visual tickets list */
-                                    <div className="bookings-tickets-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '24px' }}>
-                                        {userBookings.map(b => (
-                                            <div 
-                                                key={b.id}
-                                                className="perforated-ticket"
-                                                style={{
-                                                    background: 'linear-gradient(135deg, #1f2330 0%, #151821 100%)',
-                                                    border: '1px solid rgba(255,255,255,0.06)',
-                                                    borderRadius: '12px',
-                                                    overflow: 'hidden',
-                                                    boxShadow: '0 8px 20px rgba(0,0,0,0.2)',
-                                                    position: 'relative',
-                                                    minHeight: '280px',
-                                                    display: 'flex',
-                                                    flexDirection: 'column'
-                                                }}
-                                            >
-                                                {/* Left/right ticket notches */}
-                                                <div style={{ position: 'absolute', left: '-8px', top: '60%', width: '16px', height: '16px', borderRadius: '50%', background: 'var(--bg-main)', zIndex: 5, borderRight: '1px solid rgba(255,255,255,0.06)' }} />
-                                                <div style={{ position: 'absolute', right: '-8px', top: '60%', width: '16px', height: '16px', borderRadius: '50%', background: 'var(--bg-main)', zIndex: 5, borderLeft: '1px solid rgba(255,255,255,0.06)' }} />
-
-                                                {/* Ticket Top Header */}
-                                                <div style={{ padding: '16px 20px', borderBottom: '1px dashed rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                    <div>
-                                                        <strong style={{ fontSize: '0.85rem', color: '#ffffff', display: 'block' }}>{b.layoutName}</strong>
-                                                        <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>ID: {b.id}</span>
-                                                    </div>
-                                                    <span className={`property-badge badge-${b.status}`} style={{ fontSize: '0.65rem' }}>{b.status}</span>
-                                                </div>
-
-                                                {/* Ticket Info Area */}
-                                                <div style={{ padding: '16px 20px', flex: 1, display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span>Reserved Plot:</span>
-                                                        <strong style={{ color: 'var(--primary)' }}>{b.plotId}</strong>
-                                                    </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span>Customer:</span>
-                                                        <strong style={{ color: '#ffffff' }}>{b.customerName}</strong>
-                                                    </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span>Advance Paid:</span>
-                                                        <strong style={{ color: 'var(--color-available)' }}>{currencyFormatter.format(b.amountPaid)}</strong>
-                                                    </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span>Booking Date:</span>
-                                                        <strong style={{ color: 'var(--text-muted)' }}>{new Date(b.date).toLocaleDateString('en-IN')}</strong>
-                                                    </div>
-                                                </div>
-
-                                                {/* Ticket Stub perforated */}
-                                                <div style={{ padding: '16px 20px', background: 'rgba(0,0,0,0.15)', borderTop: '1px dashed rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'center' }}>
-                                                    
-                                                    {/* Simulated Barcode */}
-                                                    <div className="barcode" style={{ display: 'flex', height: '24px', background: 'transparent', gap: '2px', opacity: 0.5, width: '100%', justifyContent: 'center' }}>
-                                                        {[1,2,1,3,2,1,4,1,2,3,1,4,2,1,3,1,2,1,3,1].map((w, i) => (
-                                                            <span key={i} style={{ width: `${w}px`, height: '100%', background: '#ffffff' }} />
-                                                        ))}
-                                                    </div>
-                                                    
-                                                    {b.status === 'pending' && (
-                                                        <span style={{ fontSize: '0.65rem', color: 'var(--color-reserved)', fontStyle: 'italic', textAlign: 'center' }}>
-                                                            Awaiting verification call from BCDI Admin
-                                                        </span>
-                                                    )}
-                                                    {b.status === 'confirmed' && (
-                                                        <span style={{ fontSize: '0.65rem', color: 'var(--color-available)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                            ✓ Booking Confirmed & Land Reserved Successfully
-                                                        </span>
-                                                    )}
-                                                    {b.status === 'cancelled' && (
-                                                        <span style={{ fontSize: '0.65rem', color: 'var(--color-sold)', fontStyle: 'italic' }}>
-                                                            Booking rejected or cancelled by admin
-                                                        </span>
-                                                    )}
-                                                </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
+                                {(() => {
+                                    const favListings = (database.userFavorites || [])
+                                        .filter(f => f.userUid === authUser.uid)
+                                        .map(f => {
+                                            const listing = (database.ownerListings || []).find(l => l.id === f.listingId);
+                                            return listing ? { ...listing, isOwnerListing: true } : null;
+                                        })
+                                        .filter(l => l !== null);
+                                    
+                                    if (favListings.length === 0) {
+                                        return (
+                                            <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
+                                                <Heart size={48} style={{ opacity: 0.5, marginBottom: '16px' }} />
+                                                <p>You haven't saved any favorites yet.</p>
                                             </div>
-                                        ))}
-                                    </div>
-                                )}
+                                        );
+                                    }
+
+                                    return favListings.map(loc => (
+                                        <div key={loc.id} style={{
+                                            background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px', boxShadow: '0 2px 5px rgba(0,0,0,0.05)'
+                                        }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                                <h4 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>{loc.title || 'Property'}</h4>
+                                                <button onClick={() => toggleFavorite(loc.id)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '4px' }}>
+                                                    <Heart size={20} fill="#ef4444" color="#ef4444" />
+                                                </button>
+                                            </div>
+                                            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                                                <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                                                    {loc.category === 'bogithu' ? `₹${Number(loc.bogithuAmount).toLocaleString()} for ${loc.bogithuYears} Yrs` : `₹${Number(loc.rentAmount).toLocaleString()} / month`}
+                                                </div>
+                                                <div><MapPin size={12} style={{ display: 'inline', marginRight: '4px' }}/>{loc.location}, {loc.pincode}</div>
+                                                <div style={{ marginTop: '8px' }}>Ph: {loc.contactPhone}</div>
+                                                <a href={`tel:${loc.contactPhone}`} className="btn-primary" style={{ display: 'block', textAlign: 'center', textDecoration: 'none', marginTop: '12px', padding: '8px' }}>Call Owner</a>
+                                            </div>
+                                        </div>
+                                    ));
+                                })()}
                             </div>
                         )}
-
                     </div>
                 )}
 
@@ -1789,21 +2351,21 @@ export default function UserPortal({
                                         onChange={(e) => {
                                             // Trigger document root rewrite as well
                                             document.documentElement.setAttribute('data-theme', e.target.value);
-                                            localStorage.setItem('bcdi_active_theme', e.target.value);
+                                            localStorage.setItem('property_docs_active_theme', e.target.value);
                                             // Trigger parent reload through local states
                                             window.location.reload();
                                         }}
                                         style={{ width: '100%', background: 'var(--bg-input)' }}
                                     >
-                                        <option value="bcdi-light">Light Mode</option>
-                                        <option value="bcdi">Dark Mode</option>
+                                        <option value="property-docs-light">Light Mode</option>
+                                        <option value="property_docs">Dark Mode</option>
                                     </select>
                                 </div>
                             </div>
 
                             {/* Help Desk support card */}
                             <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-lg)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>Contact BCDI Support</h3>
+                                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>Contact Property Docs Support</h3>
                                 <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
                                     Have any questions about boundaries, payments, or registrations? Get in touch with our office.
                                 </p>
@@ -1832,9 +2394,8 @@ export default function UserPortal({
             <div className="mobile-bottom-nav">
                 {[
                     { id: 'home', label: 'Home', icon: <Home size={20} /> },
-                    { id: 'layouts', label: 'Maps', icon: <Map size={20} /> },
                     { id: 'locations', label: 'Locations', icon: <MapPin size={20} /> },
-                    { id: 'profile', label: 'Bookings', icon: <Ticket size={20} /> },
+                    { id: 'favorites', label: 'Favorites', icon: <Heart size={20} /> },
                     { id: 'settings', label: 'Settings', icon: <Sliders size={20} /> },
                 ].map(t => (
                     <button
@@ -2241,6 +2802,47 @@ export default function UserPortal({
                     height: 20px;
                 }
             `}} />
+
+            {/* Contact Owner Modal */}
+            {contactModalOpen && selectedContactListing && (
+                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div style={{ background: 'var(--bg-panel)', padding: '24px', borderRadius: '8px', width: '90%', maxWidth: '400px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                            <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--text-primary)' }}>Contact Owner</h3>
+                            <button onClick={() => setContactModalOpen(false)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
+                        </div>
+                        
+                        <div style={{ background: 'var(--bg-main)', padding: '12px', borderRadius: '6px', marginBottom: '20px', border: '1px solid var(--border-color)' }}>
+                            <p style={{ margin: '0 0 4px 0', fontWeight: 600, color: 'var(--text-primary)' }}>{selectedContactListing.contactName || 'Owner'}</p>
+                            <p style={{ margin: '0 0 8px 0', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}><Phone size={14} /> {selectedContactListing.contactPhone || 'Not Provided'}</p>
+                            <div style={{ padding: '8px', background: 'var(--bg-panel)', borderRadius: '4px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                                    <MapPin size={14} style={{ marginTop: '2px', flexShrink: 0 }} />
+                                    <div>
+                                        <strong style={{ color: 'var(--text-primary)' }}>Property Location:</strong><br/>
+                                        {selectedContactListing.street}, {selectedContactListing.location}, {selectedContactListing.landmark}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{ padding: '12px', background: 'rgba(22, 163, 74, 0.1)', borderRadius: '6px', border: '1px solid #16a34a', color: 'var(--text-primary)', fontSize: '0.9rem', textAlign: 'center' }}>
+                                <p style={{ margin: '0 0 8px 0', fontWeight: 600 }}>Direct Contact Available</p>
+                                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>You can now directly contact the owner using the phone number provided above. No need to send an inquiry through us!</p>
+                            </div>
+                            <a 
+                                href={`tel:${selectedContactListing.contactPhone}`}
+                                className="btn-primary" 
+                                style={{ marginTop: '8px', padding: '10px', textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                            >
+                                <Phone size={16} /> Call Owner
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            )}
+
 
         </div>
     );

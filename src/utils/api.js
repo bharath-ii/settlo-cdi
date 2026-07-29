@@ -1,5 +1,5 @@
 /**
- * BCDI API Client
+ * Property Docs API Client
  * Replaces localStorage with REST API calls to the Express backend
  */
 

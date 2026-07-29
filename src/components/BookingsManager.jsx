@@ -243,7 +243,7 @@ export default function BookingsManager({
                                     <tr key={b.id} style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-primary)', transition: 'background var(--transition-fast)' }} className="table-row-hover">
                                         <td style={{ padding: '14px 8px', fontFamily: 'monospace', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{b.id}</td>
                                         <td style={{ padding: '14px 8px', fontWeight: 700 }}>{b.plotId}</td>
-                                        <td style={{ padding: '14px 8px', color: 'var(--text-secondary)' }}>{b.layoutName || 'BCDI Layout'}</td>
+                                        <td style={{ padding: '14px 8px', color: 'var(--text-secondary)' }}>{b.layoutName || 'Property Docs Layout'}</td>
                                         <td style={{ padding: '14px 8px', fontWeight: 600 }}>{b.customerName}</td>
                                         <td style={{ padding: '14px 8px', fontSize: '0.78rem' }}>
                                             <div style={{ fontWeight: 500 }}>{b.customerPhone}</div>

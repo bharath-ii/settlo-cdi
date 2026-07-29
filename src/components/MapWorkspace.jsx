@@ -239,7 +239,7 @@ export default function MapWorkspace({
         setLayers(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
-    let fileName = mapData.name || "BCDI Layout Sheet";
+    let fileName = mapData.name || "Property Docs Layout Sheet";
     if (mapData.backgroundImage?.name) {
         const parts = mapData.backgroundImage.name.split('.');
         const ext = parts.length > 1 ? parts[parts.length - 1] : '';

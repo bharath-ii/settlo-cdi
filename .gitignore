@@ -1,8 +1,35 @@
+# Dependencies
 node_modules/
-dist/
-.env
 server/node_modules/
-server/.env
+backend/node_modules/
+
+# Build and Output
+dist/
+build/
+.cache/
 disassembled_output.txt
 disassembly_parts/
+
+# Environment variables
+.env
+.env.local
+.env.development
+.env.production
+server/.env
+server/.env.local
+
+# Temp and Scratch files
+scratch/
+check_syntax.js
+count_divs.js
+patch_*.js
+*.tmp
+*.log
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
 

@@ -74,7 +74,7 @@ export default function DashboardManager({
                 <h2 style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <LayoutDashboard size={24} style={{ color: 'var(--primary)' }} /> Administrative Executive Dashboard
                 </h2>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Overview of BCDI real estate layouts, booking sales performance, and recent activity.</p>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Overview of Property Docs real estate layouts, booking sales performance, and recent activity.</p>
             </div>
 
             {/* KPI Cards Grid */}

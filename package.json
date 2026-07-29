@@ -24,6 +24,7 @@
   "license": "MIT",
   "dependencies": {
     "@paddleocr/paddleocr-js": "^0.3.2",
+    "@react-google-maps/api": "^2.20.8",
     "@tailwindcss/postcss": "^4.3.0",
     "@tanstack/react-query": "^5.101.0",
     "autoprefixer": "^10.5.0",
@@ -31,6 +32,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.6.0",
     "express": "^5.1.0",
+    "firebase": "^12.15.0",
     "konva": "^10.3.0",
     "lucide-react": "^1.17.0",
     "multer": "^2.0.0",

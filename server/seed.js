@@ -7,7 +7,7 @@ const path = require('path');
 const pool = require('./db');
 
 async function seed() {
-    console.log('🌱 Seeding BCDI database schema...');
+    console.log('🌱 Seeding Property Docs database schema...');
     
     try {
         const schemaSQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8');

@@ -1,5 +1,5 @@
 /**
- * BCDI Real Estate — Express API Server
+ * Property Docs Real Estate — Express API Server
  * Connects to Neon PostgreSQL + Cloudinary
  */
 require('dotenv').config();
@@ -111,14 +111,75 @@ async function getFullDatabase(client) {
     const settings = {
         bookingAdvance: s.booking_advance ?? 50000,
         supportPhone: s.support_phone ?? '+91 98765 43210',
-        supportEmail: s.support_email ?? 'support@bcdidevelopers.in',
-        officeAddress: s.office_address ?? 'BCDI Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056'
+        supportEmail: s.support_email ?? 'support@propertydocsdevelopers.in',
+        officeAddress: s.office_address ?? 'Property Docs Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056'
     };
+
+    // Owner Listings
+    const ownerRows = await db.query('SELECT * FROM owner_listings ORDER BY created_at DESC');
+    const ownerListings = ownerRows.rows.map(o => ({
+        id: o.id,
+        category: o.category,
+        title: o.title,
+        location: o.location,
+        landmark: o.landmark,
+        street: o.street,
+        pincode: o.pincode,
+        locationPrivacy: o.location_privacy,
+        lat: o.lat,
+        lng: o.lng,
+        rentAmount: o.rent_amount,
+        bogithuAmount: o.bogithu_amount,
+        bogithuYears: o.bogithu_years,
+        description: o.description,
+        contactName: o.contact_name,
+        contactPhone: o.contact_phone,
+        status: o.status,
+        ownerUid: o.owner_uid,
+        ownerPhone: o.owner_phone,
+        ownerEmail: o.owner_email,
+        isFreeUpload: o.is_free_upload,
+        feePaid: o.fee_paid,
+        expiryDate: o.expiry_date,
+        media: o.media || [],
+        createdAt: o.created_at
+    }));
+
+    // Inquiries
+    const inquiryRows = await db.query('SELECT * FROM inquiries ORDER BY created_at DESC');
+    const inquiries = inquiryRows.rows.map(i => ({
+        id: i.id,
+        listingId: i.listing_id,
+        userName: i.user_name,
+        userPhone: i.user_phone,
+        userAddress: i.user_address,
+        createdAt: i.created_at
+    }));
+
+    // Users
+    const userRows = await db.query('SELECT * FROM users ORDER BY created_at DESC');
+    const users = userRows.rows.map(u => ({
+        uid: u.uid,
+        email: u.email,
+        displayName: u.displayName,
+        photoURL: u.photoURL,
+        phone: u.phone,
+        createdAt: u.created_at,
+        updatedAt: u.updated_at
+    }));
+
+    // User Favorites
+    const favRows = await db.query('SELECT * FROM user_favorites ORDER BY created_at DESC');
+    const userFavorites = favRows.rows.map(f => ({
+        userUid: f.user_uid,
+        listingId: f.listing_id,
+        createdAt: f.created_at
+    }));
 
     // Active layout ID (default to first)
     const activeLayoutId = layouts.length > 0 ? layouts[0].id : 'default';
 
-    return { activeLayoutId, layouts, bookings, videos, settings };
+    return { activeLayoutId, layouts, bookings, videos, settings, ownerListings, inquiries, users, userFavorites };
 }
 
 // ============================================================
@@ -128,12 +189,19 @@ async function saveFullDatabase(data) {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        
+        // Lock tables to prevent concurrent save operations from deadlocking
+        await client.query('LOCK TABLE settings, inquiries, user_favorites, hatches, roads, plots, layouts, owner_listings, videos, bookings, users IN EXCLUSIVE MODE');
 
-        // --- Clear existing data (Only layout structures) ---
+        // --- Clear existing data (Only layout structures & owners) ---
+        await client.query('DELETE FROM inquiries');
+        await client.query('DELETE FROM user_favorites');
         await client.query('DELETE FROM hatches');
         await client.query('DELETE FROM roads');
         await client.query('DELETE FROM plots');
         await client.query('DELETE FROM layouts');
+        await client.query('DELETE FROM owner_listings');
+        await client.query('DELETE FROM users');
 
         // --- Insert layouts + children ---
         for (const layout of (data.layouts || [])) {
@@ -226,6 +294,103 @@ async function saveFullDatabase(data) {
                 booking_advance=$1, support_phone=$2, support_email=$3, office_address=$4, updated_at=NOW()`,
             [s.bookingAdvance ?? 50000, s.supportPhone ?? '', s.supportEmail ?? '', s.officeAddress ?? '']
         );
+
+        // --- Insert owner listings ---
+        for (const o of (data.ownerListings || [])) {
+            await client.query(
+                `INSERT INTO owner_listings (id, category, title, location, landmark, street, pincode, location_privacy, lat, lng, rent_amount, bogithu_amount, bogithu_years, description, contact_name, contact_phone, status, media, created_at, owner_uid, owner_phone, owner_email, is_free_upload, fee_paid, expiry_date)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                 ON CONFLICT (id) DO UPDATE SET
+                    category = EXCLUDED.category,
+                    title = EXCLUDED.title,
+                    location = EXCLUDED.location,
+                    landmark = EXCLUDED.landmark,
+                    street = EXCLUDED.street,
+                    pincode = EXCLUDED.pincode,
+                    location_privacy = EXCLUDED.location_privacy,
+                    lat = EXCLUDED.lat,
+                    lng = EXCLUDED.lng,
+                    rent_amount = EXCLUDED.rent_amount,
+                    bogithu_amount = EXCLUDED.bogithu_amount,
+                    bogithu_years = EXCLUDED.bogithu_years,
+                    description = EXCLUDED.description,
+                    contact_name = EXCLUDED.contact_name,
+                    contact_phone = EXCLUDED.contact_phone,
+                    status = EXCLUDED.status,
+                    media = EXCLUDED.media,
+                    owner_uid = EXCLUDED.owner_uid,
+                    owner_phone = EXCLUDED.owner_phone,
+                    owner_email = EXCLUDED.owner_email,
+                    is_free_upload = EXCLUDED.is_free_upload,
+                    fee_paid = EXCLUDED.fee_paid,
+                    expiry_date = EXCLUDED.expiry_date`,
+                [
+                    o.id, 
+                    o.category || 'rental_house', 
+                    o.title || '', 
+                    o.location || '', 
+                    o.landmark || '',
+                    o.street || '',
+                    o.pincode || '',
+                    o.locationPrivacy || 'exact',
+                    o.lat || null, 
+                    o.lng || null, 
+                    parseFloat(String(o.rentAmount || 0).replace(/,/g, '')) || 0, 
+                    parseFloat(String(o.bogithuAmount || 0).replace(/,/g, '')) || 0, 
+                    parseInt(String(o.bogithuYears || 0).replace(/,/g, ''), 10) || 0, 
+                    o.description || '', 
+                    o.contactName || '', 
+                    o.contactPhone || '', 
+                    o.status || 'available', 
+                    JSON.stringify(o.media || []),
+                    o.createdAt || new Date(),
+                    o.ownerUid || '',
+                    o.ownerPhone || '',
+                    o.ownerEmail || '',
+                    o.isFreeUpload ?? true,
+                    o.feePaid || 0,
+                    o.expiryDate || null
+                ]
+            );
+        }
+
+        // --- Insert Users ---
+        for (const u of (data.users || [])) {
+            await client.query(
+                `INSERT INTO users (uid, email, displayName, photoURL, phone, created_at, updated_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)
+                 ON CONFLICT (uid) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    displayName = EXCLUDED.displayName,
+                    photoURL = EXCLUDED.photoURL,
+                    phone = EXCLUDED.phone,
+                    updated_at = NOW()`,
+                [u.uid, u.email || '', u.displayName || '', u.photoURL || '', u.phone || '', u.createdAt || new Date(), new Date()]
+            );
+        }
+
+        // --- Insert User Favorites ---
+        for (const f of (data.userFavorites || [])) {
+            await client.query(
+                `INSERT INTO user_favorites (user_uid, listing_id, created_at)
+                 VALUES ($1,$2,$3)
+                 ON CONFLICT (user_uid, listing_id) DO NOTHING`,
+                [f.userUid, f.listingId, f.createdAt || new Date()]
+            );
+        }
+
+        // --- Insert/Update inquiries ---
+        for (const i of (data.inquiries || [])) {
+            await client.query(
+                `INSERT INTO inquiries (id, listing_id, user_name, user_phone, user_address, created_at)
+                 VALUES ($1,$2,$3,$4,$5,$6)
+                 ON CONFLICT (id) DO UPDATE SET
+                    user_name = EXCLUDED.user_name,
+                    user_phone = EXCLUDED.user_phone,
+                    user_address = EXCLUDED.user_address`,
+                [i.id, i.listingId, i.userName, i.userPhone, i.userAddress || '', i.createdAt || new Date()]
+            );
+        }
 
         await client.query('COMMIT');
     } catch (err) {
@@ -537,7 +702,7 @@ app.post('/api/upload/image', upload.single('file'), async (req, res) => {
         const dataURI = `data:${req.file.mimetype};base64,${b64}`;
         
         const result = await cloudinary.uploader.upload(dataURI, {
-            folder: 'bcdi/layouts',
+            folder: 'property_docs/layouts',
             resource_type: 'image',
             transformation: [{ quality: 'auto', fetch_format: 'auto' }]
         });
@@ -557,7 +722,7 @@ app.post('/api/upload/video', upload.single('file'), async (req, res) => {
         const dataURI = `data:${req.file.mimetype};base64,${b64}`;
         
         const result = await cloudinary.uploader.upload(dataURI, {
-            folder: 'bcdi/videos',
+            folder: 'property_docs/videos',
             resource_type: 'video'
         });
         
@@ -581,7 +746,7 @@ app.get('/api/health', async (req, res) => {
 // --- Start Server ---
 if (require.main === module) {
     app.listen(PORT, () => {
-        console.log(`🚀 BCDI API Server running on http://localhost:${PORT}`);
+        console.log(`🚀 Property Docs API Server running on http://localhost:${PORT}`);
         console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
     });
 }

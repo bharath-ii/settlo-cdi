@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Download } from 'lucide-react';
+import { RefreshCw, Download, Home, UserCircle, LayoutDashboard } from 'lucide-react';
 
 export default function Header({ theme, setTheme, mapData, showToast, role, setRole }) {
     const handleExport = () => {
@@ -8,13 +8,13 @@ export default function Header({ theme, setTheme, mapData, showToast, role, setR
             const downloadAnchor = document.createElement("a");
             const timestamp = new Date().toISOString().slice(0, 10);
             downloadAnchor.setAttribute("href", dataStr);
-            downloadAnchor.setAttribute("download", `bcdi_layout_backup_${timestamp}.json`);
+            downloadAnchor.setAttribute("download", `property_docs_layout_backup_${timestamp}.json`);
             
             document.body.appendChild(downloadAnchor);
             downloadAnchor.click();
             downloadAnchor.remove();
             
-            showToast("BCDI Real Estate Layout exported successfully as JSON", "success");
+            showToast("Property Docs Real Estate Layout exported successfully as JSON", "success");
         } catch (e) {
             console.error("Export failures: ", e);
             showToast("Failed to serialize database structures", "error");
@@ -34,25 +34,43 @@ export default function Header({ theme, setTheme, mapData, showToast, role, setR
         <header>
             <div className="logo-container">
                 <div style={{ width: '38px', height: '38px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', boxShadow: '0 2px 8px var(--primary-glow)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ffffff', flexShrink: 0 }}>
-                    <img src="/logo.jpg" alt="BCDI Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
+                    <img src="/logo.jpg" alt="Property Docs Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
                 </div>
                 <div className="logo-text">
                     <h1 style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        BCDI <span style={{ fontSize: '0.75rem', padding: '2px 6px', background: 'var(--primary-glow)', color: 'var(--primary)', borderRadius: '4px', fontWeight: 600 }}>{role === 'admin' ? 'ADMIN' : 'PORTAL'}</span>
+                        Property Docs <span style={{ fontSize: '0.75rem', padding: '2px 6px', background: 'var(--primary-glow)', color: 'var(--primary)', borderRadius: '4px', fontWeight: 600 }}>{role === 'admin' ? 'ADMIN' : role === 'owner' ? 'OWNER' : 'PORTAL'}</span>
                     </h1>
-                    <p>Bharathi City Developers of India</p>
+                    <p>Property Docs India</p>
                 </div>
             </div>
 
             <div className="header-actions">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginRight: '16px' }}>
+                    {role !== 'user' && (
+                        <button className="btn-secondary" onClick={() => { window.location.href = '/'; }}>
+                            <Home size={16} /> User
+                        </button>
+                    )}
+                    {role !== 'owner' && (
+                        <button className="btn-secondary" onClick={() => { window.location.href = '/owner'; }}>
+                            <UserCircle size={16} /> Owner
+                        </button>
+                    )}
+                    {role !== 'admin' && (
+                        <button className="btn-secondary" onClick={() => { window.location.href = '/admin'; }}>
+                            <LayoutDashboard size={16} /> Admin
+                        </button>
+                    )}
+                </div>
+
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>CANVAS VIEW:</span>
                     <select id="theme-selector" className="theme-selector" value={theme} onChange={(e) => {
                         setTheme(e.target.value);
                         showToast(`Theme changed to: ${e.target.options[e.target.selectedIndex].text}`, "success");
                     }}>
-                        <option value="bcdi-light">Light Mode</option>
-                        <option value="bcdi">Dark Mode</option>
+                        <option value="property-docs-light">Light Mode</option>
+                        <option value="property_docs">Dark Mode</option>
                     </select>
                 </div>
 

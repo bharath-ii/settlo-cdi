@@ -128,7 +128,7 @@ export default function ReportsManager({
             const encodedUri = encodeURI(csvContent);
             const link = document.createElement("a");
             link.setAttribute("href", encodedUri);
-            link.setAttribute("download", `BCDI_Sales_Report_${Date.now()}.csv`);
+            link.setAttribute("download", `Property Docs_Sales_Report_${Date.now()}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -328,7 +328,7 @@ export default function ReportsManager({
                 <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px', justifyContent: 'center' }}>
                     <h4 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>Business Audit Details</h4>
                     <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
-                        This statement calculates real-time advance tokens paid by buyers. It represents the active capital reserve for BCDI. 
+                        This statement calculates real-time advance tokens paid by buyers. It represents the active capital reserve for Property Docs. 
                         To print a clean official summary, click the "Print Report" action at the top right, which will trigger the browser's native print screen styled with layout breakdowns.
                     </p>
                     <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>

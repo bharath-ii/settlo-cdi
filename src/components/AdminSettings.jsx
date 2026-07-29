@@ -10,8 +10,8 @@ export default function AdminSettings({
     const settings = database.settings || {
         bookingAdvance: 50000,
         supportPhone: "+91 98765 43210",
-        supportEmail: "support@bcdidevelopers.in",
-        officeAddress: "BCDI Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
+        supportEmail: "support@propertydocsdevelopers.in",
+        officeAddress: "Property Docs Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
     };
 
     const [form, setForm] = useState({
@@ -49,7 +49,7 @@ export default function AdminSettings({
             const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(database, null, 2));
             const downloadAnchor = document.createElement('a');
             downloadAnchor.setAttribute("href", dataStr);
-            downloadAnchor.setAttribute("download", `BCDI_Database_Backup_${Date.now()}.json`);
+            downloadAnchor.setAttribute("download", `Property Docs_Database_Backup_${Date.now()}.json`);
             document.body.appendChild(downloadAnchor);
             downloadAnchor.click();
             document.body.removeChild(downloadAnchor);
@@ -91,26 +91,26 @@ export default function AdminSettings({
         const defaultVideos = [
             {
                 id: "vid-1",
-                title: "BCDI Prime Meadows - Aerial Drone Tour",
+                title: "Property Docs Prime Meadows - Aerial Drone Tour",
                 description: "Watch a high-definition 4K drone walkthrough of our flagship Vijayamangalam project, showcasing internal sub-roads, ready-to-build subplots, and highway connections.",
-                url: "https://assets.mixkit.co/videos/preview/mixkit-aerial-view-of-a-suburban-neighborhood-44365-large.mp4",
-                duration: "2:15",
+                url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+                duration: "0:15",
                 tag: "Vijayamangalam"
             },
             {
                 id: "vid-2",
                 title: "Gated Community Site Walkthrough",
                 description: "Explore the internal infrastructure, including concrete drainage systems, water supply piping, street lights, and common green parks for residents.",
-                url: "https://assets.mixkit.co/videos/preview/mixkit-drone-shot-of-a-green-hillside-under-clouds-50201-large.mp4",
-                duration: "1:45",
+                url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                duration: "0:15",
                 tag: "Coimbatore"
             },
             {
                 id: "vid-3",
                 title: "Future Residential Layout Launch",
                 description: "Sneak peek into our upcoming scenic layout project in Madurai, offering rich groundwater, calm surroundings, and quick access to schools and hospitals.",
-                url: "https://assets.mixkit.co/videos/preview/mixkit-aerial-view-of-a-dense-forest-and-meadow-44357-large.mp4",
-                duration: "3:02",
+                url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+                duration: "0:15",
                 tag: "Madurai Launch"
             }
         ];
@@ -118,8 +118,8 @@ export default function AdminSettings({
         const defaultSettings = {
             bookingAdvance: 50000,
             supportPhone: "+91 98765 43210",
-            supportEmail: "support@bcdidevelopers.in",
-            officeAddress: "BCDI Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
+            supportEmail: "support@propertydocsdevelopers.in",
+            officeAddress: "Property Docs Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
         };
 
         setDatabase({
@@ -127,7 +127,7 @@ export default function AdminSettings({
             layouts: [
                 {
                     id: "default",
-                    name: "BCDI Layout Sheet",
+                    name: "Property Docs Layout Sheet",
                     state: "Tamil Nadu",
                     district: "Erode",
                     area: "Vijayamangalam",
@@ -241,7 +241,7 @@ export default function AdminSettings({
                     <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-color)', padding: '20px', borderRadius: 'var(--radius-md)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
                         <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>Backup and Restore</h3>
                         <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
-                            Download a full JSON database backup containing all custom layout sheets, vectors, registered bookings, and videos. You can restore this backup file on any instance of the BCDI app.
+                            Download a full JSON database backup containing all custom layout sheets, vectors, registered bookings, and videos. You can restore this backup file on any instance of the Property Docs app.
                         </p>
                         
                         <div style={{ display: 'flex', gap: '10px' }}>

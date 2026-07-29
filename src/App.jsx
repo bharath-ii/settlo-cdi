@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { LayoutDashboard, Map, Landmark, Users, ClipboardList, BarChart3, Settings, LogOut, ChevronDown, ChevronLeft, ChevronRight, Plus, Upload, Edit2, Trash2, X, Video } from 'lucide-react';
+import { LayoutDashboard, Map, Landmark, Users, ClipboardList, BarChart3, Settings, LogOut, ChevronDown, ChevronLeft, ChevronRight, Plus, Upload, Edit2, Trash2, X, Video, MapPin } from 'lucide-react';
 import Header from './components/Header';
 import VectorizerEngine from './utils/VectorizerEngine';
 import SidebarLeft from './components/SidebarLeft';
@@ -9,6 +9,7 @@ import ToastContainer from './components/ToastContainer';
 import INITIAL_MAP_DATA from './utils/initialMapData';
 import { fetchDatabase, saveFullDatabase, uploadImage } from './utils/api';
 import UserPortal from './components/UserPortal';
+import OwnerPortal from './components/OwnerPortal';
 import BookingsManager from './components/BookingsManager';
 import VideosManager from './components/VideosManager';
 import DashboardManager from './components/DashboardManager';
@@ -16,37 +17,38 @@ import PlotsManager from './components/PlotsManager';
 import ClientsManager from './components/ClientsManager';
 import ReportsManager from './components/ReportsManager';
 import AdminSettings from './components/AdminSettings';
+import GlobalMap from './components/GlobalMap';
 
 const DEFAULT_SETTINGS = {
     bookingAdvance: 50000,
     supportPhone: "+91 98765 43210",
-    supportEmail: "support@bcdidevelopers.in",
-    officeAddress: "BCDI Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
+    supportEmail: "support@propertydocsdevelopers.in",
+    officeAddress: "Property Docs Plaza, Highway Road, Vijayamangalam, Erode, Tamil Nadu - 638056"
 };
 
 const DEFAULT_PROMO_VIDEOS = [
     {
         id: "vid-1",
-        title: "BCDI Prime Meadows - Aerial Drone Tour",
+        title: "Property Docs Prime Meadows - Aerial Drone Tour",
         description: "Watch a high-definition 4K drone walkthrough of our flagship Vijayamangalam project, showcasing internal sub-roads, ready-to-build subplots, and highway connections.",
-        url: "https://assets.mixkit.co/videos/preview/mixkit-aerial-view-of-a-suburban-neighborhood-44365-large.mp4",
-        duration: "2:15",
+        url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+        duration: "0:15",
         tag: "Vijayamangalam"
     },
     {
         id: "vid-2",
         title: "Gated Community Site Walkthrough",
         description: "Explore the internal infrastructure, including concrete drainage systems, water supply piping, street lights, and common green parks for residents.",
-        url: "https://assets.mixkit.co/videos/preview/mixkit-drone-shot-of-a-green-hillside-under-clouds-50201-large.mp4",
-        duration: "1:45",
+        url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+        duration: "0:15",
         tag: "Coimbatore"
     },
     {
         id: "vid-3",
         title: "Future Residential Layout Launch",
         description: "Sneak peek into our upcoming scenic layout project in Madurai, offering rich groundwater, calm surroundings, and quick access to schools and hospitals.",
-        url: "https://assets.mixkit.co/videos/preview/mixkit-aerial-view-of-a-dense-forest-and-meadow-44357-large.mp4",
-        duration: "3:02",
+        url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+        duration: "0:15",
         tag: "Madurai Launch"
     }
 ];
@@ -90,7 +92,7 @@ export default function App() {
                                 layouts: [
                                     {
                                         id: "default",
-                                        name: "BCDI Layout Sheet",
+                                        name: "Property Docs Layout Sheet",
                                         state: "Tamil Nadu",
                                         district: "Erode",
                                         area: "Vijayamangalam",
@@ -126,7 +128,7 @@ export default function App() {
                             layouts: [
                                 {
                                     id: "default",
-                                    name: "BCDI Layout Sheet",
+                                    name: "Property Docs Layout Sheet",
                                     state: "Tamil Nadu",
                                     district: "Erode",
                                     area: "Vijayamangalam",
@@ -146,7 +148,7 @@ export default function App() {
                         layouts: [
                             {
                                 id: "default",
-                                name: "BCDI Layout Sheet",
+                                name: "Property Docs Layout Sheet",
                                 state: "Tamil Nadu",
                                 district: "Erode",
                                 area: "Vijayamangalam",
@@ -160,7 +162,7 @@ export default function App() {
                     await saveFullDatabase(defaultDb);
                     setDatabase(defaultDb);
                 } else {
-                    const savedActiveId = localStorage.getItem("bcdi_active_layout_id");
+                    const savedActiveId = localStorage.getItem("property_docs_active_layout_id");
                     if (savedActiveId && data.layouts.some(l => l.id === savedActiveId)) {
                         setDatabase({
                             ...data,
@@ -192,40 +194,40 @@ export default function App() {
         const path = window.location.pathname;
         const hash = window.location.hash;
         const search = window.location.search;
-        if (path === '/admin' || path.startsWith('/admin/') || hash === '#/admin' || hash === '#admin' || search === '?admin' || search.includes('admin')) {
-            return "admin";
+        if (path === '/owner' || path.startsWith('/owner/') || hash === '#/owner' || hash === '#owner' || search === '?owner' || search.includes('owner')) {
+            return "owner";
         }
         return "user";
     });
     const [adminTab, setAdminTab] = useState(() => {
-        return localStorage.getItem("bcdi_admin_tab") || "dashboard";
+        return localStorage.getItem("property_docs_admin_tab") || "dashboard";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_admin_tab", adminTab);
+        localStorage.setItem("property_docs_admin_tab", adminTab);
     }, [adminTab]);
 
     const [selectedPlotId, setSelectedPlotId] = useState(null);
     const [currentTool, setCurrentTool] = useState(() => {
-        return localStorage.getItem("bcdi_admin_current_tool") || "select";
+        return localStorage.getItem("property_docs_admin_current_tool") || "select";
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_admin_current_tool", currentTool);
+        localStorage.setItem("property_docs_admin_current_tool", currentTool);
     }, [currentTool]);
 
     const [activeFilter, setActiveFilter] = useState("all");
     const [searchQuery, setSearchQuery] = useState("");
     const [theme, setTheme] = useState(() => {
-        const savedTheme = localStorage.getItem("bcdi_active_theme");
-        if (savedTheme === "bcdi" || savedTheme === "bcdi-light") {
+        const savedTheme = localStorage.getItem("property_docs_active_theme");
+        if (savedTheme === "property_docs" || savedTheme === "property-docs-light") {
             return savedTheme;
         }
-        return "bcdi-light";
+        return "property-docs-light";
     });
 
     // Handle initial theme application to document root html element
     useEffect(() => {
         document.documentElement.setAttribute("data-theme", theme);
-        localStorage.setItem("bcdi_active_theme", theme);
+        localStorage.setItem("property_docs_active_theme", theme);
     }, [theme]);
 
     // Handle path/route tracking to switch roles between user portal and admin panel
@@ -234,8 +236,8 @@ export default function App() {
             const path = window.location.pathname;
             const hash = window.location.hash;
             const search = window.location.search;
-            if (path === '/admin' || path.startsWith('/admin/') || hash === '#/admin' || hash === '#admin' || search === '?admin' || search.includes('admin')) {
-                setRole("admin");
+            if (path === '/owner' || path.startsWith('/owner/') || hash === '#/owner' || hash === '#owner' || search === '?owner' || search.includes('owner')) {
+                setRole("owner");
             } else {
                 setRole("user");
             }
@@ -265,14 +267,14 @@ export default function App() {
     const [navCollapsed, setNavCollapsed] = useState(false);
     const [layoutsMenuExpanded, setLayoutsMenuExpanded] = useState(true);
     const [layers, setLayers] = useState(() => {
-        const saved = localStorage.getItem("bcdi_admin_layers");
+        const saved = localStorage.getItem("property_docs_admin_layers");
         if (saved) {
             try { return JSON.parse(saved); } catch(e) {}
         }
         return { labels: true, roads: true, grids: true, statusColors: true };
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_admin_layers", JSON.stringify(layers));
+        localStorage.setItem("property_docs_admin_layers", JSON.stringify(layers));
     }, [layers]);
     const [editMode, setEditMode] = useState(false);
     
@@ -290,27 +292,27 @@ export default function App() {
     
     // Vectorizer settings default values
     const [vecThreshold, setVecThreshold] = useState(() => {
-        const saved = localStorage.getItem("bcdi_vec_threshold");
+        const saved = localStorage.getItem("property_docs_vec_threshold");
         return saved ? parseInt(saved) : 165;
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_vec_threshold", vecThreshold);
+        localStorage.setItem("property_docs_vec_threshold", vecThreshold);
     }, [vecThreshold]);
 
     const [vecDilation, setVecDilation] = useState(() => {
-        const saved = localStorage.getItem("bcdi_vec_dilation");
+        const saved = localStorage.getItem("property_docs_vec_dilation");
         return saved ? parseInt(saved) : 2;
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_vec_dilation", vecDilation);
+        localStorage.setItem("property_docs_vec_dilation", vecDilation);
     }, [vecDilation]);
 
     const [vecSimplify, setVecSimplify] = useState(() => {
-        const saved = localStorage.getItem("bcdi_vec_simplify");
+        const saved = localStorage.getItem("property_docs_vec_simplify");
         return saved ? parseFloat(saved) : 3.5;
     });
     useEffect(() => {
-        localStorage.setItem("bcdi_vec_simplify", vecSimplify);
+        localStorage.setItem("property_docs_vec_simplify", vecSimplify);
     }, [vecSimplify]);
 
     const ocrWorkerRef = useRef(null);
@@ -914,7 +916,7 @@ export default function App() {
                 layouts: [...prevDb.layouts, newLayout]
             };
         });
-        localStorage.setItem("bcdi_active_layout_id", newLayoutId);
+        localStorage.setItem("property_docs_active_layout_id", newLayoutId);
         showToast(`Layout "${name}" created successfully.`, "success");
     }, [showToast]);
 
@@ -951,7 +953,7 @@ export default function App() {
             if (prevDb.activeLayoutId === id) {
                 nextActiveId = newLayouts[0].id;
             }
-            localStorage.setItem("bcdi_active_layout_id", nextActiveId);
+            localStorage.setItem("property_docs_active_layout_id", nextActiveId);
             return {
                 activeLayoutId: nextActiveId,
                 layouts: newLayouts
@@ -965,16 +967,16 @@ export default function App() {
             ...prevDb,
             activeLayoutId: id
         }));
-        localStorage.setItem("bcdi_active_layout_id", id);
+        localStorage.setItem("property_docs_active_layout_id", id);
     }, []);
 
     if (isLoading) {
         // Read theme from localStorage to apply theme-appropriate colors to loading screen
-        const savedTheme = localStorage.getItem("bcdi_active_theme");
-        const loadingTheme = (savedTheme === "bcdi" || savedTheme === "bcdi-light") ? savedTheme : "bcdi-light";
+        const savedTheme = localStorage.getItem("property_docs_active_theme");
+        const loadingTheme = (savedTheme === "property_docs" || savedTheme === "property-docs-light") ? savedTheme : "property-docs-light";
         
         // Define theme-based styles for the loading screen
-        const isDark = loadingTheme === "bcdi";
+        const isDark = loadingTheme === "property_docs";
         const bgGradient = isDark 
             ? 'linear-gradient(135deg, #0c0e08 0%, #060704 100%)' 
             : 'linear-gradient(135deg, #f5f7f2 0%, #e6ebd7 100%)';
@@ -1029,7 +1031,7 @@ export default function App() {
                     }}>
                         <img 
                             src="/logo.jpg" 
-                            alt="BCDI Logo" 
+                            alt="Property Docs Logo" 
                             style={{ 
                                 width: '100%', 
                                 height: '100%', 
@@ -1049,7 +1051,7 @@ export default function App() {
                     textTransform: 'uppercase',
                     textShadow: isDark ? '0 2px 10px rgba(0,0,0,0.5)' : 'none'
                 }}>
-                    BCDI PORTAL
+                    Property Docs PORTAL
                 </h1>
                 
                 <h2 style={{
@@ -1061,7 +1063,7 @@ export default function App() {
                     textTransform: 'uppercase',
                     opacity: 0.9
                 }}>
-                    Bharathi City Developers
+                    Property Docs
                 </h2>
 
                 {/* Inline CSS for keyframe animations (spin) */}
@@ -1090,6 +1092,18 @@ export default function App() {
                 />
             )}
             
+            {role === 'owner' && (
+                <div className="app-container">
+                    <OwnerPortal 
+                        database={database} 
+                        setDatabase={setDatabase} 
+                        showToast={showToast}
+                        theme={theme}
+                        setRole={setRole}
+                    />
+                </div>
+            )}
+
             {role === 'user' ? (
                 <UserPortal 
                     database={database}
@@ -1098,7 +1112,7 @@ export default function App() {
                     theme={theme}
                     setRole={setRole}
                 />
-            ) : (
+            ) : role === 'admin' ? (
                 <div style={{ display: 'flex', flex: 1, overflow: 'hidden', position: 'relative' }}>
                     {/* Navigation Sidebar Collapse button */}
                     <button 
@@ -1212,6 +1226,16 @@ export default function App() {
                             </div>
 
                              <button 
+                                className={`nav-item ${adminTab === 'globalmap' ? 'active' : ''}`} 
+                                onClick={() => setAdminTab('globalmap')}
+                                title={navCollapsed ? "Global Map" : undefined}
+                                style={navCollapsed ? { padding: '12px 0', justifyContent: 'center', gap: 0 } : {}}
+                            >
+                                <MapPin size={18} />
+                                {!navCollapsed && <span>Global Map</span>}
+                            </button>
+
+                             <button 
                                 className={`nav-item ${adminTab === 'plots' ? 'active' : ''}`} 
                                 onClick={() => setAdminTab('plots')}
                                 title={navCollapsed ? "Plots" : undefined}
@@ -1274,7 +1298,7 @@ export default function App() {
                             <button 
                                 className="nav-item" 
                                 onClick={() => {
-                                    if (window.confirm("Are you sure you want to log out from BCDI Admin Panel?")) {
+                                    if (window.confirm("Are you sure you want to log out from Property Docs Admin Panel?")) {
                                         setRole('user');
                                         window.location.href = '/';
                                     }
@@ -1289,13 +1313,13 @@ export default function App() {
                             {/* Project Switcher Profile Card at the bottom */}
                             <div className="nav-profile-card" style={navCollapsed ? { padding: '10px 4px', justifyContent: 'center' } : {}}>
                                 <div style={{ width: '32px', height: '32px', borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ffffff', flexShrink: 0 }}>
-                                    <img src="/logo.jpg" alt="BCDI Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
+                                    <img src="/logo.jpg" alt="Property Docs Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '2px' }} />
                                 </div>
                                 {!navCollapsed && (
                                     <>
                                         <div className="nav-profile-info">
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                <div className="nav-profile-title">BCDI Developers</div>
+                                                <div className="nav-profile-title">Property Docs Developers</div>
                                                 <span style={{ fontSize: '0.58rem', background: 'rgba(99, 102, 241, 0.15)', color: 'var(--primary)', padding: '1px 4px', borderRadius: '3px', fontWeight: 600 }}>v1.0</span>
                                             </div>
                                             <div className="nav-profile-subtitle">growth is life...</div>
@@ -1347,6 +1371,10 @@ export default function App() {
                             setDatabase={setDatabase}
                             showToast={showToast}
                         />
+                    ) : adminTab === 'globalmap' ? (
+                        <GlobalMap 
+                            database={database} 
+                        />
                     ) : (
                         <>
                             {/* Layouts List Middle Sidebar */}
@@ -1393,7 +1421,7 @@ export default function App() {
                                                         type="text" 
                                                         id="edit-info-name"
                                                         defaultValue={modalConfig.defaultValue.name}
-                                                        placeholder="e.g. BCDI Layout Sheet"
+                                                        placeholder="e.g. Property Docs Layout Sheet"
                                                         style={{ width: '100%', padding: '10px', fontSize: '0.85rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
                                                     />
                                                 </div>
@@ -1552,7 +1580,7 @@ export default function App() {
                         </>
                     )}
                 </div>
-            )}    
+            ) : null}    
             <ToastContainer toasts={toasts} />
         </div>
     );

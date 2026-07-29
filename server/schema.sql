@@ -99,3 +99,62 @@ CREATE INDEX IF NOT EXISTS idx_hatches_layout ON hatches(layout_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_layout ON bookings(layout_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(status);
 CREATE INDEX IF NOT EXISTS idx_bookings_phone ON bookings(customer_phone);
+
+-- Users table
+CREATE TABLE IF NOT EXISTS users (
+    uid TEXT PRIMARY KEY,
+    email TEXT,
+    displayName TEXT,
+    photoURL TEXT,
+    phone TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Owner Listings table
+CREATE TABLE IF NOT EXISTS owner_listings (
+    id TEXT PRIMARY KEY,
+    category TEXT DEFAULT 'rental_house',
+    title TEXT DEFAULT '',
+    location TEXT DEFAULT '',
+    landmark TEXT DEFAULT '',
+    street TEXT DEFAULT '',
+    pincode TEXT DEFAULT '',
+    location_privacy TEXT DEFAULT 'exact',
+    lat DOUBLE PRECISION,
+    lng DOUBLE PRECISION,
+    rent_amount DOUBLE PRECISION DEFAULT 0,
+    bogithu_amount DOUBLE PRECISION DEFAULT 0,
+    bogithu_years INTEGER DEFAULT 0,
+    description TEXT DEFAULT '',
+    contact_name TEXT DEFAULT '',
+    contact_phone TEXT DEFAULT '',
+    owner_uid TEXT,
+    owner_phone TEXT,
+    owner_email TEXT,
+    status TEXT DEFAULT 'available',
+    media JSONB DEFAULT '[]',
+    is_free_upload BOOLEAN DEFAULT TRUE,
+    fee_paid DOUBLE PRECISION DEFAULT 0,
+    expiry_date TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- User Favorites table
+CREATE TABLE IF NOT EXISTS user_favorites (
+    user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    listing_id TEXT NOT NULL REFERENCES owner_listings(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (user_uid, listing_id)
+);
+
+-- Inquiries table
+CREATE TABLE IF NOT EXISTS inquiries (
+    id TEXT PRIMARY KEY,
+    listing_id TEXT NOT NULL REFERENCES owner_listings(id) ON DELETE CASCADE,
+    user_name TEXT NOT NULL,
+    user_phone TEXT NOT NULL,
+    user_address TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);

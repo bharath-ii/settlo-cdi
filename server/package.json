@@ -1,7 +1,7 @@
 {
-  "name": "bcdi-server",
+  "name": "property-docs-server",
   "version": "1.0.0",
-  "description": "BCDI Real Estate Backend API",
+  "description": "Property Docs Real Estate Backend API",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

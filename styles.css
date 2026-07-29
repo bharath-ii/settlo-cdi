@@ -5,7 +5,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 :root {
-    /* Default to BCDI Brand (Lime Green - Light Mode) */
+    /* Default to Property Docs Brand (Lime Green - Light Mode) */
     --bg-main: #f5f7f2;
     --bg-surface: rgba(239, 243, 230, 0.75);
     --bg-surface-opaque: #eff3e3;
@@ -40,6 +40,23 @@
     --color-premium-glow: rgba(168, 85, 247, 0.15);
     --color-premium-border: rgba(168, 85, 247, 0.4);
 
+    /* Rental Category Colors */
+    --color-rental-house: #3b82f6;
+    --color-rental-house-glow: rgba(59, 130, 246, 0.15);
+    --color-rental-house-border: rgba(59, 130, 246, 0.65);
+
+    --color-pg: #a855f7;
+    --color-pg-glow: rgba(168, 85, 247, 0.15);
+    --color-pg-border: rgba(168, 85, 247, 0.65);
+
+    --color-room: #f97316;
+    --color-room-glow: rgba(249, 115, 22, 0.15);
+    --color-room-border: rgba(249, 115, 22, 0.65);
+
+    --color-bogithu: #06b6d4;
+    --color-bogithu-glow: rgba(6, 182, 212, 0.15);
+    --color-bogithu-border: rgba(6, 182, 212, 0.65);
+
     /* UI Measurements */
     --sidebar-width: 340px;
     --editor-width: 360px;
@@ -62,8 +79,8 @@
  * Theme Configurations
  * ------------------------------------------------------------- */
 
-/* Dark Mode (BCDI Lime Green - Dark) */
-[data-theme="bcdi"] {
+/* Dark Mode (Property Docs Lime Green - Dark) */
+[data-theme="property_docs"] {
     --bg-main: #0c0e08;
     --bg-surface: rgba(26, 31, 18, 0.7);
     --bg-surface-opaque: #1a1f12;
@@ -85,8 +102,8 @@
     --road-color: rgba(163, 201, 14, 0.03);
 }
 
-/* Light Mode (BCDI Lime Green - Light) */
-[data-theme="bcdi-light"] {
+/* Light Mode (Property Docs Lime Green - Light) */
+[data-theme="property-docs-light"] {
     --bg-main: #f5f7f2;
     --bg-surface: rgba(239, 243, 230, 0.75);
     --bg-surface-opaque: #eff3e3;
@@ -475,6 +492,34 @@ header {
 }
 .status-premium::before { background: var(--color-premium); }
 
+.status-rental_house {
+    background: var(--color-rental-house-glow);
+    color: var(--color-rental-house);
+    border: 1px solid var(--color-rental-house-border);
+}
+.status-rental_house::before { background: var(--color-rental-house); }
+
+.status-pg {
+    background: var(--color-pg-glow);
+    color: var(--color-pg);
+    border: 1px solid var(--color-pg-border);
+}
+.status-pg::before { background: var(--color-pg); }
+
+.status-room {
+    background: var(--color-room-glow);
+    color: var(--color-room);
+    border: 1px solid var(--color-room-border);
+}
+.status-room::before { background: var(--color-room); }
+
+.status-bogithu {
+    background: var(--color-bogithu-glow);
+    color: var(--color-bogithu);
+    border: 1px solid var(--color-bogithu-border);
+}
+.status-bogithu::before { background: var(--color-bogithu); }
+
 /* -------------------------------------------------------------
  * Metrics Dashboard Cards
  * ------------------------------------------------------------- */
@@ -634,6 +679,42 @@ header {
 .plot-polygon.state-premium:hover {
     fill: rgba(168, 85, 247, 0.22);
     stroke: rgba(168, 85, 247, 0.85);
+}
+
+.plot-polygon.class-rental_house {
+    fill: var(--color-rental-house-glow);
+    stroke: var(--color-rental-house-border);
+}
+.plot-polygon.class-rental_house:hover {
+    fill: rgba(59, 130, 246, 0.3);
+    stroke: rgba(59, 130, 246, 0.95);
+}
+
+.plot-polygon.class-pg {
+    fill: var(--color-pg-glow);
+    stroke: var(--color-pg-border);
+}
+.plot-polygon.class-pg:hover {
+    fill: rgba(168, 85, 247, 0.3);
+    stroke: rgba(168, 85, 247, 0.95);
+}
+
+.plot-polygon.class-room {
+    fill: var(--color-room-glow);
+    stroke: var(--color-room-border);
+}
+.plot-polygon.class-room:hover {
+    fill: rgba(249, 115, 22, 0.3);
+    stroke: rgba(249, 115, 22, 0.95);
+}
+
+.plot-polygon.class-bogithu {
+    fill: var(--color-bogithu-glow);
+    stroke: var(--color-bogithu-border);
+}
+.plot-polygon.class-bogithu:hover {
+    fill: rgba(6, 182, 212, 0.3);
+    stroke: rgba(6, 182, 212, 0.95);
 }
 
 /* Active Selected Plot highlight with pulse animation */
@@ -2140,4 +2221,9 @@ header {
         bottom: 60vh !important; /* Push up when editor panel is open */
         transition: bottom 0.3s ease !important;
     }
+}
+
+/* Hide Google Maps Error Dialog */
+.gm-err-container {
+    display: none !important;
 }

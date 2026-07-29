@@ -306,7 +306,7 @@ export default function VideosManager({
                                     type="text" 
                                     name="title"
                                     required
-                                    placeholder="e.g. BCDI Meadows Drone Tour"
+                                    placeholder="e.g. Property Docs Meadows Drone Tour"
                                     value={videoForm.title}
                                     onChange={handleFormChange}
                                     style={{ width: '100%', padding: '10px', fontSize: '0.85rem', borderRadius: 'var(--radius-sm)', background: 'var(--bg-input)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
